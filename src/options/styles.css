@@ -377,3 +377,19 @@ p {
     grid-template-columns: 1fr;
   }
 }
+
+.controls button.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.map-node-card.is-dimmed {
+  opacity: .28;
+  filter: grayscale(.35);
+}
+
+.map-node-card.is-dimmed:hover,
+.map-node-card.is-dimmed:focus-within {
+  opacity: .72;
+}

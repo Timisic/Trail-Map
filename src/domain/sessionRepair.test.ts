@@ -4,21 +4,18 @@ import { countCrossDimensionChildren, dimensionCoverage, repairSessionStructure 
 import type { ContentDimension, ReadingTrailNode } from "./types";
 
 describe("repairSessionStructure", () => {
-  it("promotes legacy cross-dimension children into their own dimension branch", () => {
+  it("absorbs legacy answer children into answer contexts and keeps formal nodes question-only", () => {
     const session = createEmptySession("Paper");
-    const overview = node("overview", "概述", [
-      node("overview-child", "概述"),
-      node("method-child", "方法"),
-      node("result-child", "结果")
-    ]);
+    const overview = node("overview", "概述", [node("overview-child", "概述"), node("method-child", "方法"), node("result-child", "结果")]);
 
     const { session: repaired, report } = repairSessionStructure({ ...session, nodes: [overview] }, "2026-05-26T00:00:00.000Z");
 
     expect(report.promotedCrossDimensionChildren).toBe(2);
     expect(countCrossDimensionChildren(repaired.nodes)).toBe(0);
-    expect(repaired.nodes.map((item) => item.dimension)).toEqual(["方法", "结果", "概述"]);
-    expect(repaired.nodes.find((item) => item.id === "overview")?.children.map((child) => child.id)).toEqual(["overview-child"]);
-    expect(dimensionCoverage(repaired.nodes)).toMatchObject({ 概述: 2, 方法: 1, 结果: 1 });
+    expect(repaired.nodes.map((item) => item.dimension)).toEqual(["概述"]);
+    expect(repaired.nodes[0].children).toEqual([]);
+    expect(repaired.nodes[0].answerContexts?.map((item) => item.text)).toEqual(["overview-child", "method-child", "result-child"]);
+    expect(dimensionCoverage(repaired.nodes)).toMatchObject({ 概述: 1, 方法: 0, 结果: 0 });
   });
 
   it("shortens legacy answer-like titles without changing raw text", () => {
@@ -39,6 +36,7 @@ function node(id: string, dimension: ContentDimension, children: ReadingTrailNod
     id,
     type: "question",
     dimension,
+    explorationModule: "泛泛概览",
     intent: "看懂",
     state: "已完成",
     title: id,

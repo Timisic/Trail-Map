@@ -1,6 +1,6 @@
 import { extractDeepSeekTurns, getDeepSeekConversationId, jumpToLocator, sourceMatchesCurrentConversation, type SourceJumpScrollBehavior } from "../deepseek/adapter";
-import { loadDeepSeekHistory, locatorNeedsHistorySeek, seekDeepSeekLocator } from "../deepseek/historyLoader";
-import { CONTENT_DIMENSIONS, type LiteratureSession, type ReadingTrailNode } from "../domain/types";
+import { loadDeepSeekHistory } from "../deepseek/historyLoader";
+import { CONTENT_DIMENSIONS, type LiteratureSession, type NormalizedTurn, type ReadingTrailNode } from "../domain/types";
 import { applyModelMapResponse } from "../domain/modelApplier";
 import { stableHash } from "../domain/hash";
 import { createEmptySession, createSource, generateReadingTrailMap } from "../domain/mapGenerator";
@@ -120,8 +120,8 @@ function getOrCreateHost(): HTMLElement {
 function mascotTemplate(): string {
   const catUrl = chrome.runtime.getURL("assets/cat.jpg");
   return `
-    <button class="pet pet-${state.listening ? "listening" : "idle"} ${state.open ? "pet-docked" : ""}" data-action="toggle-drawer" title="Tree MVP" aria-label="Tree MVP">
-      <img src="${catUrl}" alt="Tree MVP cat" />
+    <button class="pet pet-${state.listening ? "listening" : "idle"} ${state.open ? "pet-docked" : ""}" data-action="toggle-drawer" title="Reading Trail Map" aria-label="Reading Trail Map">
+      <img src="${catUrl}" alt="Reading Trail Map cat" />
       <span class="status-dot" aria-hidden="true"></span>
     </button>
   `;
@@ -131,10 +131,10 @@ function drawerTemplate(): string {
   const session = getActiveSession();
   const style = panelStyle();
   return `
-    <aside class="drawer" style="${style}" aria-label="Tree MVP floating controls">
+    <aside class="drawer" style="${style}" aria-label="Reading Trail Map floating controls">
       <header class="drawer-head" data-drag-handle>
         <div>
-          <strong>Tree MVP</strong>
+          <strong>Reading Trail Map</strong>
           <span data-status-line>${escapeHtml(state.lastMessage)}</span>
         </div>
         <button data-action="toggle-drawer" class="icon-btn" title="关闭">×</button>
@@ -164,7 +164,7 @@ function boundTemplate(session: LiteratureSession): string {
     <section class="toolbar">
       <button data-action="import-current" class="primary">导入当前页</button>
       <button data-action="deep-import-current" title="自动向上加载 DeepSeek 历史并导入">深度导入历史</button>
-      <button data-action="model-import-current" title="仅点击时调用 DeepSeek API 增强抽取">模型增强抽取</button>
+      <button data-action="model-import-current" title="仅点击时调用 DeepSeek API 分类问题并精简标题">AI 分类/精简</button>
       <button data-action="open-options">打开导图</button>
       <button data-action="repair-session">修复结构</button>
       <button data-action="toggle-listening">${state.listening ? "暂停" : "继续监听"}</button>
@@ -198,7 +198,7 @@ function compactPreviewTemplate(session: LiteratureSession): string {
       </div>
       ${
         items.length === 0
-          ? "<p class='empty'>导入当前页后，在 Tree MVP 页面查看横向导图。</p>"
+          ? "<p class='empty'>导入当前页后，在 Reading Trail Map 页面查看横向导图。</p>"
           : items.map((node) => compactNodeTemplate(node)).join("")
       }
     </section>
@@ -323,7 +323,7 @@ async function importCurrentPage(showMessage: boolean, options: { deep?: boolean
   if (!session) return;
   state.importing = true;
   if (showMessage) {
-    state.lastMessage = options.deep ? "深度导入中：正在向上加载历史..." : options.model ? "模型增强抽取中..." : "本地导入中...";
+    state.lastMessage = options.deep ? "深度导入中：正在向上加载历史..." : options.model ? "AI 分类/精简中..." : "本地导入中...";
     render();
   }
   try {
@@ -339,17 +339,18 @@ async function importCurrentPage(showMessage: boolean, options: { deep?: boolean
         ).turns
       : extractDeepSeekTurns(document, window.location.href);
     const fingerprint = conversationFingerprint(session.id, turns);
+    const modelFingerprint = questionFingerprint(session.id, turns);
     if (!showMessage && !options.deep && !options.model && state.lastImportFingerprint === fingerprint) {
       return;
     }
     const result = generateReadingTrailMap(session, source, turns);
-    const shouldRequestModel = Boolean(options.model && state.lastModelFingerprint !== fingerprint);
+    const shouldRequestModel = Boolean(options.model && state.lastModelFingerprint !== modelFingerprint);
     const modelResponse = shouldRequestModel
       ? await requestModelMap(session.title, turns)
       : {
           nodes: [],
           usedModel: false,
-          error: options.model && state.lastModelFingerprint === fingerprint ? "内容未变化，已跳过重复模型请求" : undefined
+          error: options.model && state.lastModelFingerprint === modelFingerprint ? "问题未变化，已跳过重复 AI 请求" : undefined
         };
     const nodes = modelResponse.usedModel ? applyModelMapResponse(result.nodes, modelResponse, source, turns) : result.nodes;
     const nextSession = {
@@ -362,7 +363,7 @@ async function importCurrentPage(showMessage: boolean, options: { deep?: boolean
     await repo.upsertSession(nextSession);
     state.sessions = await repo.listSessions();
     state.lastImportFingerprint = fingerprint;
-    if (modelResponse.usedModel) state.lastModelFingerprint = fingerprint;
+    if (modelResponse.usedModel) state.lastModelFingerprint = modelFingerprint;
     state.lastMessage = showMessage
       ? importStatusMessage(modelResponse, turns.length, result.addedNodeIds.length, result.mergedNodeIds.length, options.deep, options.model)
       : state.lastMessage;
@@ -395,10 +396,10 @@ function importStatusMessage(
 ): string {
   const prefix = deep ? "深度导入完成" : "本地规则已生成";
   if (modelResponse.usedModel) {
-    return `${deep ? "深度导入完成，" : ""}模型已抽取：${turnCount} 条消息，更新 ${modelResponse.nodes.length} 个模型节点${usageSuffix(modelResponse.usage)}`;
+    return `${deep ? "深度导入完成，" : ""}AI 已分类/精简：${turnCount} 条消息，更新 ${modelResponse.nodes.length} 个问题${usageSuffix(modelResponse.usage)}`;
   }
   const suffix = modelResponse.error ? `（${modelResponse.error}）` : "";
-  if (modelRequested) return `本地规则已生成：${turnCount} 条消息，新增 ${addedNodeCount} 个节点，刷新 ${refreshedNodeCount} 个来源；模型未使用${suffix}`;
+  if (modelRequested) return `本地规则已生成：${turnCount} 条消息，新增 ${addedNodeCount} 个节点，刷新 ${refreshedNodeCount} 个来源；AI 未使用${suffix}`;
   return `${prefix}：${turnCount} 条消息，新增 ${addedNodeCount} 个节点，刷新 ${refreshedNodeCount} 个来源${suffix}`;
 }
 
@@ -423,8 +424,8 @@ function cleanDeepSeekTitle(title: string): string {
 async function requestModelMap(sessionTitle: string, turns: ReturnType<typeof extractDeepSeekTurns>): Promise<ModelMapResponse> {
   try {
     return await chrome.runtime.sendMessage({
-      type: "GENERATE_MAP_WITH_MODEL",
-      payload: { sessionTitle, turns }
+      type: "CLASSIFY_QUESTIONS_WITH_MODEL",
+      payload: { sessionTitle, questions: modelQuestionsFromTurns(turns) }
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : "unknown error";
@@ -436,6 +437,15 @@ function conversationFingerprint(sessionId: string, turns: ReturnType<typeof ext
   return stableHash(`${sessionId}:${turns.map((turn) => `${turn.id}:${turn.role}:${turn.text}`).join("\n---\n")}`);
 }
 
+function questionFingerprint(sessionId: string, turns: ReturnType<typeof extractDeepSeekTurns>): string {
+  return stableHash(`${sessionId}:${modelQuestionsFromTurns(turns).map((question) => `${question.id}:${question.text}`).join("\n---\n")}`);
+}
+
+function modelQuestionsFromTurns(turns: NormalizedTurn[]) {
+  const questionTurns = turns.some((turn) => turn.role === "user") ? turns.filter((turn) => turn.role === "user") : turns.filter((_, index) => index % 2 === 0);
+  return questionTurns.filter((turn) => turn.text.trim()).map((turn) => ({ id: turn.id, text: turn.text }));
+}
+
 async function handleNodeAction(action: string, nodeId: string): Promise<boolean> {
   const session = getActiveSessionOrThrow();
   if (action === "node-jump") {
@@ -443,7 +453,7 @@ async function handleNodeAction(action: string, nodeId: string): Promise<boolean
     const refs = node ? rankSourceRefs(node.sourceRefs, locatorMatchesCurrentConversation) : [];
     ensurePageLocatorsIndexed();
     const ok = await jumpToAnyRef(refs, node);
-    setStatusMessage(ok ? "已回跳到来源消息" : "未找到来源位置，可能需要先导入当前页");
+    setStatusMessage(ok ? "已回跳到来源问题" : "未找到来源位置，请先深度导入历史后再试");
     return false;
   }
   return true;
@@ -476,17 +486,9 @@ async function jumpToIncomingLocator(payload?: {
 }): Promise<boolean> {
   ensurePageLocatorsIndexed();
   const direct = jumpToLocator(payload?.selector, payload?.textQuote, payload?.textAnchor, payload?.scrollBehavior, payload?.messageIndex);
-  if (direct || !locatorNeedsHistorySeek({ selector: payload?.selector, messageIndex: payload?.messageIndex, textQuote: payload?.textQuote ?? "" }, payload?.textQuote, payload?.textAnchor)) {
-    return direct;
-  }
-  setStatusMessage("正在自动加载历史以定位来源...");
-  const result = await seekDeepSeekLocator(document, {
-    tryJump: () => jumpToLocator(payload?.selector, payload?.textQuote, payload?.textAnchor, payload?.scrollBehavior ?? "if-needed", payload?.messageIndex),
-    onProgress(progress) {
-      setStatusMessage(`正在自动加载历史以定位来源：第 ${progress.round} 轮`);
-    }
-  });
-  return result.reason === "target-found";
+  if (direct) return true;
+  setStatusMessage("目标历史未加载；请点击“深度导入历史”后再回跳");
+  return false;
 }
 
 function locatorMatchesCurrentConversation(locator: ReadingTrailNode["sourceRefs"][number]["locator"]): boolean {
@@ -532,19 +534,19 @@ function findNode(nodes: ReadingTrailNode[], nodeId: string): ReadingTrailNode |
 }
 
 function countNodes(nodes: ReadingTrailNode[]): number {
-  return nodes.reduce((count, node) => count + (node.deleted ? 0 : 1) + countNodes(node.children), 0);
+  return nodes.filter((node) => !node.deleted && node.type === "question").length;
 }
 
 function countDimensionNodes(nodes: ReadingTrailNode[], dimension: string): number {
-  return flattenNodes(nodes).filter((node) => !node.deleted && node.dimension === dimension).length;
+  return nodes.filter((node) => !node.deleted && node.type === "question" && node.dimension === dimension).length;
 }
 
 function flattenNodes(nodes: ReadingTrailNode[]): ReadingTrailNode[] {
-  return nodes.flatMap((node) => [node, ...flattenNodes(node.children)]);
+  return nodes.filter((node) => node.type === "question");
 }
 
 function fallbackQuoteForNode(node: ReadingTrailNode): string {
-  return (node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
+  return node.rawText.replace(/\s+/g, " ").trim();
 }
 
 function ensurePageLocatorsIndexed(): void {

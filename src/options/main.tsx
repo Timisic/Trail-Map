@@ -1,44 +1,49 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CONTENT_DIMENSIONS, type ContentDimension, type LiteratureSession, type NodeSourceRef, type ReadingTrailNode } from "../domain/types";
 import {
-  countVisibleMapPresentationNodes,
-  hiddenMapTopLevelNodeCount,
-  visibleMapChildNodes,
-  visibleMapTopLevelNodes
-} from "../domain/mapPresentation";
+  CONTENT_DIMENSIONS,
+  EXPLORATION_MODULES,
+  type ContentDimension,
+  type DisplayMode,
+  type ExplorationModule,
+  type LiteratureSession,
+  type NodeSourceRef,
+  type ReadingTrailNode
+} from "../domain/types";
+import { countVisibleMapPresentationNodes, getNodeExplorationModule, hiddenMapTopLevelNodeCount, visibleMapTopLevelNodes } from "../domain/mapPresentation";
 import { bestSourceRef, jumpQuoteForSourceRef } from "../domain/sourceBinding";
 import { exportSessionMarkdown } from "../export/markdown";
 import { createDefaultRepository, DEFAULT_MODEL_SETTINGS, type StoredModelSettings } from "../storage/repository";
 import "./styles.css";
 
 const repo = createDefaultRepository();
-const DIMENSION_META: Record<ContentDimension, { color: string }> = {
-  概述: { color: "#2563eb" },
-  方法: { color: "#0891b2" },
-  实验: { color: "#7c3aed" },
-  结果: { color: "#16a34a" },
-  讨论: { color: "#dc2626" },
-  应用: { color: "#ca8a04" }
+const MODULE_META: Record<ExplorationModule, { color: string }> = {
+  泛泛概览: { color: "#f59e0b" },
+  聚焦追问: { color: "#f97316" },
+  深度剖析: { color: "#d97706" },
+  批判评价: { color: "#ea580c" },
+  拓展迁移: { color: "#10b981" }
 };
 
 function App() {
   const [sessions, setSessions] = useState<LiteratureSession[]>([]);
   const [selectedId, setSelectedId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get("sessionId") ?? undefined);
   const [activeDimension, setActiveDimension] = useState<ContentDimension | "全部">("全部");
-  const [expandedDimensions, setExpandedDimensions] = useState<Set<ContentDimension>>(() => new Set());
+  const [expandedModules, setExpandedModules] = useState<Set<ExplorationModule>>(() => new Set());
+  const [displayMode, setDisplayMode] = useState<DisplayMode>("refined");
   const [modelSettings, setModelSettings] = useState<StoredModelSettings>(DEFAULT_MODEL_SETTINGS);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const selected = sessions.find((session) => session.id === selectedId) ?? sessions[0];
-  const visibleDimensions = useMemo(
-    () => CONTENT_DIMENSIONS.filter((dimension) => activeDimension === "全部" || activeDimension === dimension),
-    [activeDimension]
-  );
+  const visibleModules = useMemo(() => [...EXPLORATION_MODULES], []);
 
   useEffect(() => {
     void refresh();
     void refreshModelSettings();
   }, []);
+
+  useEffect(() => {
+    if (selected) setDisplayMode(selected.displayMode);
+  }, [selected?.id]);
 
   async function refresh() {
     const next = await repo.listSessions();
@@ -68,8 +73,14 @@ function App() {
     await refresh();
   }
 
+  async function changeDisplayMode(session: LiteratureSession, mode: DisplayMode) {
+    setDisplayMode(mode);
+    await repo.upsertSession({ ...session, displayMode: mode });
+    await refresh();
+  }
+
   function exportMarkdown(session: LiteratureSession) {
-    const blob = new Blob([exportSessionMarkdown(session)], { type: "text/markdown;charset=utf-8" });
+    const blob = new Blob([exportSessionMarkdown(session, displayMode)], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -96,13 +107,13 @@ function App() {
     });
   }
 
-  function toggleDimensionExpanded(dimension: ContentDimension) {
-    setExpandedDimensions((current) => {
+  function toggleModuleExpanded(module: ExplorationModule) {
+    setExpandedModules((current) => {
       const next = new Set(current);
-      if (next.has(dimension)) {
-        next.delete(dimension);
+      if (next.has(module)) {
+        next.delete(module);
       } else {
-        next.add(dimension);
+        next.add(module);
       }
       return next;
     });
@@ -112,7 +123,7 @@ function App() {
     <main className="map-page">
       <aside className="session-rail" aria-label="文献会话与维度">
         <div className="brand-block">
-          <span>Tree MVP</span>
+          <span>Reading Trail Map</span>
           <strong>{selected?.title ?? "暂无会话"}</strong>
         </div>
         <select value={selected?.id ?? ""} onChange={(event) => setSelectedId(event.target.value)} aria-label="选择文献会话">
@@ -122,7 +133,7 @@ function App() {
             </option>
           ))}
         </select>
-        <nav className="dimension-nav">
+        <nav className="dimension-nav" aria-label="内容维度聚焦">
           {(["全部", ...CONTENT_DIMENSIONS] as Array<ContentDimension | "全部">).map((dimension) => {
             const count = selected ? countTopLevelNodes(selected.nodes, dimension) : 0;
             return (
@@ -138,9 +149,9 @@ function App() {
             );
           })}
         </nav>
-        <section className="model-settings" aria-label="DeepSeek 模型设置">
-          <h2>模型抽取设置</h2>
-          <p>默认导入不调用 API；只有点「模型增强抽取」才会使用这里的 key。</p>
+        <section className="model-settings" aria-label="DeepSeek AI 分类/精简设置">
+          <h2>AI 分类/精简设置</h2>
+          <p>默认导入不调用 API；只有点「AI 分类/精简」才会发送用户原始问题，不发送 AI 回答。</p>
           <label>
             API Key
             <input
@@ -163,7 +174,7 @@ function App() {
             <input
               type="number"
               min={256}
-              max={4000}
+              max={2000}
               value={modelSettings.maxTokens}
               onChange={(event) => void saveModelSettings({ maxTokens: Number(event.target.value) })}
             />
@@ -188,12 +199,18 @@ function App() {
       <section className="workspace">
         <header className="topbar">
           <div>
-            <h1>{activeDimension === "全部" ? "阅读脉络" : `${activeDimension}脉络`}</h1>
-            <p>{selected ? `${selected.title} · ${selected.sources.length} 来源 · ${countVisibleMapPresentationNodes(selected.nodes, visibleDimensions, expandedDimensions)} 可见节点 · ${formatDate(selected.updatedAt)}` : "暂无会话"}</p>
+            <h1>{activeDimension === "全部" ? "阅读脉络" : `${activeDimension}聚焦`}</h1>
+            <p>
+              {selected
+                ? `${selected.title} · ${selected.sources.length} 来源 · ${countVisibleMapPresentationNodes(selected.nodes, visibleModules, expandedModules)} 可见问题 · ${formatDate(selected.updatedAt)}`
+                : "暂无会话"}
+            </p>
           </div>
           <div className="controls">
             {selected && (
               <>
+                <button className={displayMode === "raw" ? "active" : ""} onClick={() => changeDisplayMode(selected, "raw")}>原始问题</button>
+                <button className={displayMode === "refined" ? "active" : ""} onClick={() => changeDisplayMode(selected, "refined")}>精简问题</button>
                 <button
                   aria-label={selected.starred ? "取消星标" : "设为星标"}
                   title={selected.starred ? "取消星标" : "设为星标"}
@@ -212,9 +229,11 @@ function App() {
         {selected ? (
           <MindMapOverview
             session={selected}
-            visibleDimensions={visibleDimensions}
-            expandedDimensions={expandedDimensions}
-            onToggleExpanded={toggleDimensionExpanded}
+            modules={visibleModules}
+            expandedModules={expandedModules}
+            activeDimension={activeDimension}
+            displayMode={displayMode}
+            onToggleExpanded={toggleModuleExpanded}
             onJump={jumpToNode}
           />
         ) : (
@@ -227,31 +246,37 @@ function App() {
 
 function MindMapOverview({
   session,
-  visibleDimensions,
-  expandedDimensions,
+  modules,
+  expandedModules,
+  activeDimension,
+  displayMode,
   onToggleExpanded,
   onJump
 }: {
   session: LiteratureSession;
-  visibleDimensions: ContentDimension[];
-  expandedDimensions: ReadonlySet<ContentDimension>;
-  onToggleExpanded: (dimension: ContentDimension) => void;
+  modules: ExplorationModule[];
+  expandedModules: ReadonlySet<ExplorationModule>;
+  activeDimension: ContentDimension | "全部";
+  displayMode: DisplayMode;
+  onToggleExpanded: (module: ExplorationModule) => void;
   onJump: (node: ReadingTrailNode) => void;
 }) {
-  const visibleCount = countVisibleMapPresentationNodes(session.nodes, visibleDimensions, expandedDimensions);
+  const visibleCount = countVisibleMapPresentationNodes(session.nodes, modules, expandedModules);
   return (
     <section className="mind-map-overview" aria-label="阅读脉络思维导图">
       <div className="map-center">
         <strong>{session.title}</strong>
-        <span>{visibleCount} 个可见节点</span>
+        <span>{visibleCount} 个问题 · 左侧维度用于聚焦高亮</span>
       </div>
       <div className="map-branch-grid">
-        {visibleDimensions.map((dimension) => (
-          <MapDimensionBranch
-            key={dimension}
-            dimension={dimension}
+        {modules.map((module) => (
+          <MapModuleBranch
+            key={module}
+            module={module}
             session={session}
-            expanded={expandedDimensions.has(dimension)}
+            expanded={expandedModules.has(module)}
+            activeDimension={activeDimension}
+            displayMode={displayMode}
             onToggleExpanded={onToggleExpanded}
             onJump={onJump}
           />
@@ -261,55 +286,50 @@ function MindMapOverview({
   );
 }
 
-function MapDimensionBranch({
-  dimension,
+function MapModuleBranch({
+  module,
   session,
   expanded,
+  activeDimension,
+  displayMode,
   onToggleExpanded,
   onJump
 }: {
-  dimension: ContentDimension;
+  module: ExplorationModule;
   session: LiteratureSession;
   expanded: boolean;
-  onToggleExpanded: (dimension: ContentDimension) => void;
+  activeDimension: ContentDimension | "全部";
+  displayMode: DisplayMode;
+  onToggleExpanded: (module: ExplorationModule) => void;
   onJump: (node: ReadingTrailNode) => void;
 }) {
-  const meta = DIMENSION_META[dimension];
-  const totalNodes = countTopLevelNodes(session.nodes, dimension);
-  const nodes = visibleMapTopLevelNodes(session.nodes, dimension, expanded);
-  const hiddenNodes = hiddenMapTopLevelNodeCount(session.nodes, dimension, expanded);
-  const listId = `map-dimension-${dimension}-nodes`;
+  const meta = MODULE_META[module];
+  const totalNodes = countModuleNodes(session.nodes, module);
+  const nodes = visibleMapTopLevelNodes(session.nodes, module, expanded);
+  const hiddenNodes = hiddenMapTopLevelNodeCount(session.nodes, module, expanded);
+  const listId = `map-module-${module}-nodes`;
   return (
     <section className="map-dimension-branch" style={{ "--dimension-color": meta.color } as React.CSSProperties}>
-      <button className="map-branch-head" aria-expanded={expanded} aria-controls={listId} onClick={() => onToggleExpanded(dimension)}>
-        <span>{dimension}</span>
-        <strong>{totalNodes} 组</strong>
+      <button className="map-branch-head" aria-expanded={expanded} aria-controls={listId} onClick={() => onToggleExpanded(module)}>
+        <span>{module}</span>
+        <strong>{totalNodes} 问</strong>
       </button>
       <div className="map-node-stack" id={listId}>
         {nodes.length === 0 && <span className="empty-pill">暂无</span>}
         {nodes.map((node) => {
-          const children = visibleMapChildNodes(node, expanded);
+          const dimmed = activeDimension !== "全部" && node.dimension !== activeDimension;
           return (
-            <article className="map-node-card" key={node.id}>
+            <article className={`map-node-card${dimmed ? " is-dimmed" : ""}`} key={node.id}>
               <button className="map-node-title" onClick={() => onJump(node)}>
-                <strong>{displayTextForNode(node)}</strong>
-                <span>{node.intent} · {countActiveChildren(node)} 要点</span>
+                <strong>{displayTextForNode(node, displayMode)}</strong>
+                <span>{node.dimension} · {getNodeExplorationModule(node)}</span>
               </button>
-              {children.length > 0 && (
-                <div className="map-child-stack">
-                  {children.map((child) => (
-                    <button className="map-child-node" key={child.id} onClick={() => onJump(child)}>
-                      {displayTextForNode(child)}
-                    </button>
-                  ))}
-                </div>
-              )}
             </article>
           );
         })}
         {hiddenNodes > 0 && (
-          <button className="more-node" aria-expanded={expanded} aria-controls={listId} onClick={() => onToggleExpanded(dimension)}>
-            展开余下 {hiddenNodes} 组
+          <button className="more-node" aria-expanded={expanded} aria-controls={listId} onClick={() => onToggleExpanded(module)}>
+            展开余下 {hiddenNodes} 问
           </button>
         )}
       </div>
@@ -318,20 +338,20 @@ function MapDimensionBranch({
 }
 
 function fallbackQuoteForNode(node: ReadingTrailNode): string {
-  return (node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
+  return node.rawText.replace(/\s+/g, " ").trim();
 }
 
-function displayTextForNode(node: ReadingTrailNode): string {
-  const text = (node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
-  return text.length > 48 ? `${text.slice(0, 47)}…` : text;
+function displayTextForNode(node: ReadingTrailNode, displayMode: DisplayMode): string {
+  const text = (displayMode === "raw" ? node.rawText : node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
+  return text.length > 56 ? `${text.slice(0, 55)}…` : text;
 }
 
 function countTopLevelNodes(nodes: ReadingTrailNode[], dimension: ContentDimension | "全部"): number {
-  return nodes.filter((node) => !node.deleted && (dimension === "全部" || node.dimension === dimension)).length;
+  return nodes.filter((node) => node.type === "question" && !node.deleted && (dimension === "全部" || node.dimension === dimension)).length;
 }
 
-function countActiveChildren(node: ReadingTrailNode): number {
-  return node.children.filter((child) => !child.deleted && child.dimension === node.dimension).length;
+function countModuleNodes(nodes: ReadingTrailNode[], module: ExplorationModule): number {
+  return nodes.filter((node) => node.type === "question" && !node.deleted && getNodeExplorationModule(node) === module).length;
 }
 
 function formatDate(value: string): string {

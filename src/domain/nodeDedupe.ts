@@ -1,9 +1,5 @@
 import type { NodeSourceRef, ReadingTrailNode } from "./types";
 
-export const MAX_MODEL_BRANCHES_PER_QUESTION = 6;
-export const MAX_MODEL_BRANCHES_PER_DIMENSION = 2;
-export const MAX_MODEL_KEYPOINTS_PER_NODE = 8;
-
 export function normalizedSemanticText(value: string): string {
   return value
     .replace(/\s+/g, " ")
@@ -48,10 +44,6 @@ export function areDuplicateNodes(a: ReadingTrailNode, b: ReadingTrailNode): boo
   return titleScore >= 0.78 || quoteScore >= 0.82;
 }
 
-export function dedupeChildren(children: ReadingTrailNode[]): ReadingTrailNode[] {
-  return dedupeChildrenShallow(children);
-}
-
 export function dedupeTopLevelReadingNodes(nodes: ReadingTrailNode[]): ReadingTrailNode[] {
   return mergeDuplicateNodes(nodes);
 }
@@ -72,7 +64,7 @@ export function mergeDuplicateNodes(nodes: ReadingTrailNode[]): ReadingTrailNode
 function mergeNodes(a: ReadingTrailNode, b: ReadingTrailNode): ReadingTrailNode {
   const base = nodeQualityScore(b) > nodeQualityScore(a) ? b : a;
   const other = base === a ? b : a;
-  const children = maybeAddTitleAsChild([...base.children, ...other.children], base, other);
+  const children = [...base.children, ...other.children];
   return {
     ...base,
     sourceRefs: uniqueSourceRefs([...base.sourceRefs, ...other.sourceRefs]),
@@ -80,26 +72,6 @@ function mergeNodes(a: ReadingTrailNode, b: ReadingTrailNode): ReadingTrailNode 
     needsMergeConfirmation: base.needsMergeConfirmation || other.needsMergeConfirmation || sameSpanDifferentLabel(base, other),
     updatedAt: latestIso(base.updatedAt, other.updatedAt)
   };
-}
-
-function maybeAddTitleAsChild(children: ReadingTrailNode[], parent: ReadingTrailNode, duplicate: ReadingTrailNode): ReadingTrailNode[] {
-  const duplicateText = duplicate.refinedText || duplicate.title || duplicate.rawText;
-  const parentText = parent.refinedText || parent.title || parent.rawText;
-  if (!duplicateText || semanticSimilarity(duplicateText, parentText) >= 0.78) return children;
-  if (children.some((child) => semanticSimilarity(child.refinedText || child.title || child.rawText, duplicateText) >= 0.78)) return children;
-  return [
-    ...children,
-    {
-      ...duplicate,
-      id: `${parent.id}:merged:${children.length}`,
-      type: "answer-key-point",
-      parentId: parent.id,
-      title: duplicateText,
-      rawText: duplicateText,
-      refinedText: duplicateText,
-      children: []
-    }
-  ];
 }
 
 function dedupeChildrenShallow(children: ReadingTrailNode[]): ReadingTrailNode[] {

@@ -1,9 +1,6 @@
-import { classifyDimension, classifyIntent } from "./classifier";
+import { classifyDimension, classifyExplorationModule, classifyIntent } from "./classifier";
 import { makeId, normalizeForHash, stableHash } from "./hash";
-import { extractKeyPoints } from "./keyPoints";
-import { dedupeChildren, MAX_MODEL_KEYPOINTS_PER_NODE } from "./nodeDedupe";
-import { createTextAnchor } from "./textAnchor";
-import type { DeepSeekSource, LiteratureSession, MapGenerationResult, NormalizedTurn, ReadingTrailNode } from "./types";
+import type { AnswerContext, DeepSeekSource, LiteratureSession, MapGenerationResult, NormalizedTurn, ReadingTrailNode } from "./types";
 
 export function generateReadingTrailMap(
   session: LiteratureSession,
@@ -11,7 +8,6 @@ export function generateReadingTrailMap(
   turns: NormalizedTurn[]
 ): MapGenerationResult {
   const normalizedTurns = normalizeConversationRoles(turns);
-  const existingById = new Map(session.nodes.map((node) => [node.id, node]));
   const nextNodes = session.nodes.map(cloneNode);
   const addedNodeIds: string[] = [];
   const mergedNodeIds: string[] = [];
@@ -28,7 +24,7 @@ export function generateReadingTrailMap(
     if (matchingExisting.length > 0) {
       for (const existing of matchingExisting) {
         mergeSourceRef(existing, source, turn);
-        if (answer) mergeAnswerChildren(existing, source, answer);
+        if (answer) mergeAnswerContext(existing, answer);
         existing.updatedAt = new Date().toISOString();
         mergedNodeIds.push(existing.id);
         if (existing.id !== questionId && !isSameQuestionText(existing.rawText, turn.text)) {
@@ -42,7 +38,6 @@ export function generateReadingTrailMap(
 
     const node = createQuestionNode(session.id, source, turn, answer);
     nextNodes.push(node);
-    existingById.set(node.id, node);
     addedNodeIds.push(node.id);
   }
 
@@ -63,22 +58,24 @@ function createQuestionNode(
   answer?: NormalizedTurn
 ): ReadingTrailNode {
   const now = new Date().toISOString();
-  const dimension = classifyDimension(`${question.text}\n${answer?.text ?? ""}`);
+  const dimension = classifyDimension(question.text);
   const intent = classifyIntent(question.text);
+  const explorationModule = classifyExplorationModule(question.text);
   const id = makeId("q", `${sessionId}:${question.source.messageHash}`);
-  const children = answer ? createAnswerNodes(id, source, answer, dimension, intent) : [];
 
   return {
     id,
     type: "question",
     dimension,
+    explorationModule,
     intent,
     state: answer ? "已完成" : "分析中",
     title: refineTitle(question.text),
     rawText: question.text,
     refinedText: refineText(question.text),
     sourceRefs: [toSourceRef(source, question)],
-    children,
+    answerContexts: answer ? [toAnswerContext(answer)] : [],
+    children: [],
     starred: false,
     annotation: "",
     deleted: false,
@@ -88,42 +85,20 @@ function createQuestionNode(
   };
 }
 
-function createAnswerNodes(
-  parentId: string,
-  source: DeepSeekSource,
-  answer: NormalizedTurn,
-  dimension = classifyDimension(answer.text),
-  intent = classifyIntent(answer.text)
-): ReadingTrailNode[] {
-  const now = new Date().toISOString();
-  const children: ReadingTrailNode[] = extractKeyPoints(answer.markdown ?? answer.text, MAX_MODEL_KEYPOINTS_PER_NODE).map((point, index) => {
-    const textAnchor = createTextAnchor(answer.text, point);
-    return {
-      id: makeId("a", `${parentId}:${answer.source.messageHash}:${index}:${point}`),
-      type: "answer-key-point",
-      parentId,
-      dimension,
-      intent,
-      state: "已完成",
-      title: refineTitle(point),
-      rawText: point,
-      refinedText: refineText(point),
-      sourceRefs: [{ ...toSourceRef(source, answer), rawSnapshot: textAnchor?.exact ?? point, textAnchor }],
-      children: [],
-      starred: false,
-      annotation: "",
-      deleted: false,
-      userEditedFields: [],
-      createdAt: now,
-      updatedAt: now
-    };
-  });
-  return dedupeChildren(children);
+function mergeAnswerContext(question: ReadingTrailNode, answer: NormalizedTurn): void {
+  const current = question.answerContexts ?? [];
+  if (!current.some((item) => item.turnId === answer.id)) {
+    question.answerContexts = [...current, toAnswerContext(answer)];
+  }
+  question.state = "已完成";
 }
 
-function mergeAnswerChildren(question: ReadingTrailNode, source: DeepSeekSource, answer: NormalizedTurn): void {
-  question.children = dedupeChildren([...question.children, ...createAnswerNodes(question.id, source, answer, question.dimension, question.intent)]);
-  question.state = "已完成";
+function toAnswerContext(answer: NormalizedTurn): AnswerContext {
+  return {
+    turnId: answer.id,
+    text: answer.text,
+    markdown: answer.markdown
+  };
 }
 
 function mergeSourceRef(node: ReadingTrailNode, source: DeepSeekSource, turn: NormalizedTurn): void {
@@ -194,7 +169,8 @@ function refineText(text: string): string {
 function cloneNode(node: ReadingTrailNode): ReadingTrailNode {
   return {
     ...node,
-    sourceRefs: node.sourceRefs.map((ref) => ({ ...ref, locator: { ...ref.locator } })),
+    sourceRefs: node.sourceRefs.map((ref) => ({ ...ref, locator: { ...ref.locator }, textAnchor: ref.textAnchor ? { ...ref.textAnchor } : undefined })),
+    answerContexts: node.answerContexts?.map((item) => ({ ...item })),
     children: node.children.map(cloneNode)
   };
 }

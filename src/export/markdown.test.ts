@@ -4,7 +4,7 @@ import { exportSessionMarkdown } from "./markdown";
 import type { NormalizedTurn } from "../domain/types";
 
 describe("exportSessionMarkdown", () => {
-  it("emits a strict six-dimension hierarchy with source metadata", () => {
+  it("emits a five-module hierarchy with dimension metadata and source links", () => {
     const session = createEmptySession("测试论文");
     const source = createSource("current-page", "DeepSeek", "https://chat.deepseek.com/a", "conv");
     const turn: NormalizedTurn = {
@@ -18,8 +18,9 @@ describe("exportSessionMarkdown", () => {
     const markdown = exportSessionMarkdown({ ...session, sources: [source], nodes });
 
     expect(markdown).toContain("# 测试论文");
-    expect(markdown).toContain("## 概述");
-    expect(markdown).toContain("## 方法");
+    expect(markdown).toContain("## 泛泛概览");
+    expect(markdown).toContain("## 拓展迁移");
+    expect(markdown).toContain("维度:方法");
     expect(markdown).toContain("来源: https://chat.deepseek.com/a#u1");
   });
 });

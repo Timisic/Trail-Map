@@ -1,8 +1,13 @@
-import type { CognitiveStage, ContentDimension, NormalizedTurn } from "../domain/types";
+import type { ContentDimension, ExplorationModule } from "../domain/types";
+
+export interface ModelQuestionInput {
+  id: string;
+  text: string;
+}
 
 export interface ModelMapRequest {
   sessionTitle: string;
-  turns: NormalizedTurn[];
+  questions: ModelQuestionInput[];
 }
 
 export interface DeepSeekModelSettings {
@@ -20,18 +25,11 @@ export interface DeepSeekUsage {
   promptCacheMissTokens?: number;
 }
 
-export interface ModelKeyPoint {
-  text: string;
-  sourceQuote?: string;
-}
-
 export interface ModelQuestionNode {
   questionTurnId: string;
   dimension: ContentDimension;
-  intent: CognitiveStage;
+  explorationModule: ExplorationModule;
   refinedQuestion: string;
-  sourceQuote?: string;
-  keyPoints: ModelKeyPoint[];
 }
 
 export interface ModelMapResponse {
@@ -42,6 +40,6 @@ export interface ModelMapResponse {
 }
 
 export interface GenerateMapMessage {
-  type: "GENERATE_MAP_WITH_MODEL";
+  type: "CLASSIFY_QUESTIONS_WITH_MODEL";
   payload: ModelMapRequest;
 }

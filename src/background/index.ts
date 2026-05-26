@@ -18,7 +18,7 @@ interface JumpToSourceMessage {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.action.setTitle({ title: "Tree MVP" });
+  chrome.action.setTitle({ title: "Reading Trail Map" });
 });
 
 chrome.runtime.onMessage.addListener((message: GenerateMapMessage | OpenOptionsMessage | JumpToSourceMessage | { type?: string }, _sender, sendResponse) => {
@@ -107,5 +107,5 @@ function sleep(ms: number): Promise<void> {
 }
 
 function isGenerateMapMessage(message: GenerateMapMessage | { type?: string } | undefined): message is GenerateMapMessage {
-  return message?.type === "GENERATE_MAP_WITH_MODEL";
+  return message?.type === "CLASSIFY_QUESTIONS_WITH_MODEL";
 }

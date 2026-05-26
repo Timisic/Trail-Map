@@ -1,4 +1,11 @@
-import { COGNITIVE_STAGES, CONTENT_DIMENSIONS, type CognitiveStage, type ContentDimension } from "./types";
+import {
+  COGNITIVE_STAGES,
+  CONTENT_DIMENSIONS,
+  EXPLORATION_MODULES,
+  type CognitiveStage,
+  type ContentDimension,
+  type ExplorationModule
+} from "./types";
 
 const dimensionRules: Array<[ContentDimension, RegExp]> = [
   ["讨论", /讨论|局限|不足|可信|合理|为什么|原因|公平|协调失败|未来工作|边界|威胁|反驳|limitation|discussion|why|convincing|valid|future work|threat/i],
@@ -16,10 +23,33 @@ const intentRules: Array<[CognitiveStage, RegExp]> = [
   ["看懂", /是什么|解释|含义|定义|概念|公式|术语|what|explain|definition/i]
 ];
 
+const moduleRules: Array<[ExplorationModule, RegExp]> = [
+  ["批判评价", /是否|可信|合理|局限|缺陷|不足|反驳|评价|优缺点|critic|convincing|valid|limitation|weakness/i],
+  ["拓展迁移", /怎么用|复现|实现|迁移|应用|改进|落地|启发|还能|推广|adapt|apply|implement|reproduce|extend/i],
+  ["深度剖析", /为什么|如何|机制|原理|推导|公式|流程|架构|关系|how|why|mechanism|derive|architecture/i],
+  ["聚焦追问", /具体|详细|展开|进一步|这部分|这个|其中|区别|对比|细节|detail|compare|specific/i],
+  ["泛泛概览", /概述|总结|背景|贡献|是什么|解决什么|整体|overview|summary|abstract|contribution|what/i]
+];
+
+const legacyStageToModule: Record<CognitiveStage, ExplorationModule> = {
+  看懂: "泛泛概览",
+  理清: "深度剖析",
+  评判: "批判评价",
+  会用: "拓展迁移"
+};
+
 export function classifyDimension(text: string): ContentDimension {
   return dimensionRules.find(([, rule]) => rule.test(text))?.[0] ?? CONTENT_DIMENSIONS[0];
 }
 
 export function classifyIntent(text: string): CognitiveStage {
   return intentRules.find(([, rule]) => rule.test(text))?.[0] ?? COGNITIVE_STAGES[0];
+}
+
+export function classifyExplorationModule(text: string): ExplorationModule {
+  return moduleRules.find(([, rule]) => rule.test(text))?.[0] ?? EXPLORATION_MODULES[0];
+}
+
+export function explorationModuleFromLegacyIntent(intent: CognitiveStage): ExplorationModule {
+  return legacyStageToModule[intent] ?? EXPLORATION_MODULES[0];
 }

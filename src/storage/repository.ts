@@ -13,7 +13,7 @@ export interface StoredModelSettings extends DeepSeekModelSettings {
 export const DEFAULT_MODEL_SETTINGS: StoredModelSettings = {
   apiKey: "",
   model: "deepseek-v4-flash",
-  maxTokens: 1600,
+  maxTokens: 1000,
   disableThinking: true
 };
 
@@ -145,7 +145,7 @@ function normalizeModelSettings(settings?: Partial<StoredModelSettings>): Stored
     ...settings,
     apiKey: typeof settings?.apiKey === "string" ? settings.apiKey.trim() : DEFAULT_MODEL_SETTINGS.apiKey,
     model: typeof settings?.model === "string" && settings.model.trim() ? settings.model.trim() : DEFAULT_MODEL_SETTINGS.model,
-    maxTokens: clampInteger(settings?.maxTokens, 256, 4000, DEFAULT_MODEL_SETTINGS.maxTokens),
+    maxTokens: clampInteger(settings?.maxTokens, 256, 2000, DEFAULT_MODEL_SETTINGS.maxTokens),
     disableThinking: settings?.disableThinking ?? DEFAULT_MODEL_SETTINGS.disableThinking
   };
 }

@@ -1,5 +1,6 @@
+import { explorationModuleFromLegacyIntent } from "./classifier";
 import { dedupeTopLevelReadingNodes } from "./nodeDedupe";
-import type { ContentDimension, LiteratureSession, ReadingTrailNode } from "./types";
+import type { AnswerContext, ContentDimension, LiteratureSession, ReadingTrailNode } from "./types";
 
 export interface SessionRepairReport {
   changed: boolean;
@@ -20,30 +21,26 @@ export function repairSessionStructure(session: LiteratureSession, now = new Dat
     promotedCrossDimensionChildren: 0,
     shortenedTitles: 0
   };
-  const usedIds = new Set(flattenNodes(session.nodes).map((node) => node.id));
-  const repairedNodes: ReadingTrailNode[] = [];
-
-  for (const node of session.nodes) {
-    const repaired = repairNodeText(node, report, now);
-    const sameDimensionChildren: ReadingTrailNode[] = [];
-
-    for (const child of repaired.children) {
-      const repairedChild = repairNodeText(child, report, now);
-      if (repairedChild.deleted || repairedChild.dimension === repaired.dimension || repairedChild.userEditedFields.includes("dimension")) {
-        sameDimensionChildren.push(repairedChild);
-        continue;
-      }
-      report.changed = true;
-      report.promotedCrossDimensionChildren += 1;
-      repairedNodes.push(promoteChildToTopLevel(repairedChild, repaired, usedIds, now));
-    }
-
-    repairedNodes.push({ ...repaired, children: sameDimensionChildren });
-  }
-
+  const repairedNodes = session.nodes.filter((node) => node.type === "question").map((node) => repairQuestionNode(node, report, now));
   const nextNodes = dedupeTopLevelReadingNodes(repairedNodes);
   const nextSession = report.changed ? { ...session, nodes: nextNodes, updatedAt: now } : session;
   return { session: nextSession, report };
+}
+
+function repairQuestionNode(node: ReadingTrailNode, report: SessionRepairReport, now: string): ReadingTrailNode {
+  const textRepaired = repairNodeText(node, report, now);
+  const legacyAnswerContexts = textRepaired.children.filter((child) => !child.deleted).map(toAnswerContext);
+  const missingModule = !textRepaired.explorationModule;
+  const hasLegacyChildren = textRepaired.children.length > 0;
+  if (missingModule || hasLegacyChildren) report.changed = true;
+  if (hasLegacyChildren) report.promotedCrossDimensionChildren += textRepaired.children.filter((child) => !child.deleted && child.dimension !== textRepaired.dimension).length;
+  return {
+    ...textRepaired,
+    explorationModule: textRepaired.explorationModule ?? explorationModuleFromLegacyIntent(textRepaired.intent),
+    answerContexts: mergeAnswerContexts(textRepaired.answerContexts ?? [], legacyAnswerContexts),
+    children: [],
+    updatedAt: missingModule || hasLegacyChildren ? now : textRepaired.updatedAt
+  };
 }
 
 function repairNodeText(node: ReadingTrailNode, report: SessionRepairReport, now: string): ReadingTrailNode {
@@ -60,37 +57,19 @@ function repairNodeText(node: ReadingTrailNode, report: SessionRepairReport, now
   };
 }
 
-function promoteChildToTopLevel(
-  child: ReadingTrailNode,
-  parent: ReadingTrailNode,
-  usedIds: Set<string>,
-  now: string
-): ReadingTrailNode {
-  const baseId = `${child.id}:promoted`;
-  const id = uniqueId(baseId, usedIds);
+function toAnswerContext(child: ReadingTrailNode): AnswerContext {
   return {
-    ...child,
-    id,
-    type: "question",
-    parentId: undefined,
-    title: child.title || child.refinedText || child.rawText,
-    rawText: child.rawText || child.title,
-    refinedText: child.refinedText || child.title,
-    sourceRefs: child.sourceRefs.length > 0 ? child.sourceRefs : parent.sourceRefs,
-    children: [],
-    updatedAt: now
+    turnId: child.sourceRefs[0]?.turnId ?? child.id,
+    text: child.rawText || child.title || child.refinedText
   };
 }
 
-function uniqueId(baseId: string, usedIds: Set<string>): string {
-  let id = baseId;
-  let suffix = 1;
-  while (usedIds.has(id)) {
-    id = `${baseId}-${suffix}`;
-    suffix += 1;
+function mergeAnswerContexts(existing: AnswerContext[], additions: AnswerContext[]): AnswerContext[] {
+  const byKey = new Map<string, AnswerContext>();
+  for (const item of [...existing, ...additions]) {
+    byKey.set(`${item.turnId}:${item.text}`, item);
   }
-  usedIds.add(id);
-  return id;
+  return [...byKey.values()];
 }
 
 function conciseTitle(value: string): string {
@@ -108,10 +87,7 @@ function conciseTitle(value: string): string {
 
 export function countCrossDimensionChildren(nodes: ReadingTrailNode[]): number {
   return nodes.reduce(
-    (count, node) =>
-      count +
-      node.children.filter((child) => !child.deleted && child.dimension !== node.dimension).length +
-      countCrossDimensionChildren(node.children),
+    (count, node) => count + node.children.filter((child) => !child.deleted && child.dimension !== node.dimension).length + countCrossDimensionChildren(node.children),
     0
   );
 }
@@ -119,16 +95,9 @@ export function countCrossDimensionChildren(nodes: ReadingTrailNode[]): number {
 export function dimensionCoverage(nodes: ReadingTrailNode[]): Record<ContentDimension, number> {
   return nodes.reduce(
     (coverage, node) => {
-      if (!node.deleted) coverage[node.dimension] += 1;
-      for (const child of node.children) {
-        if (!child.deleted) coverage[child.dimension] += 1;
-      }
+      if (!node.deleted && node.type === "question") coverage[node.dimension] += 1;
       return coverage;
     },
     { 概述: 0, 方法: 0, 实验: 0, 结果: 0, 讨论: 0, 应用: 0 } satisfies Record<ContentDimension, number>
   );
-}
-
-function flattenNodes(nodes: ReadingTrailNode[]): ReadingTrailNode[] {
-  return nodes.flatMap((node) => [node, ...flattenNodes(node.children)]);
 }

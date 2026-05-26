@@ -76,7 +76,9 @@ describe("LiteratureRepository", () => {
     const stored = await repo.getSession(session.id);
 
     expect(repaired?.report.promotedCrossDimensionChildren).toBe(1);
-    expect(stored?.nodes.map((node) => node.dimension)).toEqual(["方法", "概述"]);
+    expect(stored?.nodes.map((node) => node.dimension)).toEqual(["概述"]);
+    expect(stored?.nodes[0].children).toEqual([]);
+    expect(stored?.nodes[0].answerContexts?.[0].text).toBe("method");
   });
 
   it("keeps model settings in local storage with safe low-cost defaults", async () => {
@@ -85,7 +87,7 @@ describe("LiteratureRepository", () => {
     expect(await repo.getModelSettings()).toMatchObject({
       apiKey: "",
       model: "deepseek-v4-flash",
-      maxTokens: 1600,
+      maxTokens: 1000,
       disableThinking: true
     });
 
@@ -94,7 +96,7 @@ describe("LiteratureRepository", () => {
     const stored = await repo.getModelSettings();
 
     expect(stored.apiKey).toBe("sk-test");
-    expect(stored.maxTokens).toBe(4000);
+    expect(stored.maxTokens).toBe(2000);
     expect(stored.lastUsage).toMatchObject({ promptCacheHitTokens: 8, promptCacheMissTokens: 2, completionTokens: 3 });
   });
 });
