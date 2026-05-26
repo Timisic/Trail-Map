@@ -14,11 +14,11 @@
 
 构建一个只支持 DeepSeek 的 Chrome 插件 MVP。插件在 DeepSeek 对话页面显示用户提供的猫 mascot 入口，用户点击后可在页面内右侧抽屉创建或绑定文献会话。用户只需填写文献标题，插件就开始监听当前 DeepSeek 会话中的可见对话内容。
 
-插件将用户问题作为阅读脉络图主节点，将对应 AI 回答抽取为该问题下的关键子节点。阅读脉络图默认按六个文献内容维度组织：概述、方法、实验、结果、讨论、应用。提问意图/认知阶段“看懂、理清、评判、会用”作为节点标签、筛选或轻量视觉辅助，而不是默认一级结构。
+插件将用户原始提问作为阅读脉络图的唯一正式节点。DeepSeek API 负责把每个问题分到左侧六个文献内容维度和右侧五个探索模块，并生成可选的精简问题文本。AI 回答只作为本地证据预览和跳转上下文，不作为正式导图节点。阅读脉络图默认展示五个固定探索模块：泛泛概览、聚焦追问、深度剖析、批判评价、拓展迁移；左侧六个文献内容维度（概述、方法、实验、结果、讨论、应用）作为聚焦高亮控件，而不是过滤或重排结构。
 
-插件采用本地优先存储，保存阅读脉络图结构、必要消息快照、节点状态、星标、批注、删除状态和来源定位。第一轮实现使用 mock 输出和本地规则完成提炼、分类、关键点抽取和去重的工程闭环；第二轮再接真实模型服务。真实模型阶段默认走后端模型服务，高级设置支持用户填 DeepSeek API Key 或兼容 API endpoint。接入后端后的调试阶段可以暂时保存模型请求原文，方便 debug，但需要在正式发布前明确数据保留和清理策略。
+插件采用本地优先存储，保存阅读脉络图结构、必要消息快照、节点状态、星标、批注、删除状态和来源定位。第一轮实现使用本地规则打通问题捕获、节点生成、跳转和导出；DeepSeek API 仅用于问题双分类和精简文本，可由用户显式触发或在导入后按成本控制策略触发。API 输入只包含用户原始问题和文献/会话标题，不包含完整 AI 回答或整段对话。高级设置支持用户填 DeepSeek API Key 或兼容 API endpoint。调试阶段如保存模型请求原文，范围必须限制在用户问题文本和文献/会话标题，并在正式发布前明确数据保留和清理策略。
 
-MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话，插件自动生成可回跳的单篇文献全局阅读脉络图。多来源合并是关键验收点：同一文献下的多个 DeepSeek 对话来源应能合并到同一张阅读脉络图中。历史导入作为次级场景，支持导入当前页面、分享链接尽力解析和粘贴文本兜底。
+MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话，插件自动生成可回跳的单篇文献全局阅读脉络图。多来源合并是关键验收点：同一文献下的多个 DeepSeek 对话来源应能合并到同一张阅读脉络图中。历史导入作为次级场景，支持导入当前页面、显式深度捕获当前可加载历史、分享链接尽力解析和粘贴文本兜底。
 
 ## User Stories
 
@@ -30,20 +30,20 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 6. As a user, I want to drag or hide the pet entry, so that it does not block DeepSeek controls or my writing area.
 7. As a user, I want clicking the pet to open a right-side drawer, so that I can inspect the map without leaving the conversation.
 8. As a first-time user, I want a privacy notice before binding a conversation, so that I understand what content is read, stored locally, and may later be sent to a model service after real model integration begins.
-9. As a user, I want the plugin to read the visible DeepSeek conversation, so that it can use the full local context for classification and extraction.
+9. As a user, I want the plugin to read the visible DeepSeek conversation, so that it can capture my original questions and local answer context for source checking.
 10. As a privacy-conscious user, I want the plugin to avoid claiming it can fetch DeepSeek-uploaded PDF files directly, so that the product promise stays honest.
 11. As a user, I want my questions to become primary map nodes, so that the map reflects my reading path.
-12. As a user, I want AI answers to become key child nodes under the related question, so that important explanations are preserved without flooding the map.
+12. As a user, I want DeepSeek API to classify each question into the left six dimensions and right five modules and generate a concise question title, so that the map stays centered on my own questions but remains organized.
 13. As a user, I want new questions to appear immediately as nodes, so that I can see the map growing in real time.
-14. As a user, I want the plugin to update nodes asynchronously after AI answers complete, so that classification and key point extraction do not block my conversation.
+14. As a user, I want the plugin to update nodes asynchronously, so that API classification/refinement and local evidence preview do not block my conversation.
 15. As a user, I want each node to show one of three simple states, so that I can understand whether it is analyzing, complete, or needs confirmation.
-16. As a user, I want the reading trail map organized by overview, methods, experiments, results, discussion, and application, so that it matches how I read papers.
-17. As a user, I want question intent/cognitive stages such as 看懂, 理清, 评判, and 会用 to appear as labels, so that I can see the depth and purpose of my thinking without losing the content structure.
+16. As a user, I want every question to carry an overview/methods/experiments/results/discussion/application content dimension, so that the left outline matches how I read papers.
+17. As a user, I want each question to be assigned to one exploration module, so that I can see whether my inquiry is broad overview, focused follow-up, deep analysis, critical evaluation, or transfer/application.
 18. As a user, I want to click a category in the sidebar to highlight related nodes, so that I can focus on one part of the paper.
-19. As a user, I want an option to show only one category, so that I can reduce clutter when the map grows.
+19. As a user, I want clicking a left-side content dimension to highlight matching questions and dim the rest, so that I keep the whole map shape while focusing on one paper section.
 20. As a user, I want the drawer to show a structured tree, so that I can read and manage nodes comfortably in limited space.
 21. As a user, I want a full-screen mind map view, so that I can visually inspect and export the whole structure.
-22. As a user, I want the full-screen view to keep the same six-category structure, so that the drawer and map do not contradict each other.
+22. As a user, I want the full-screen view to keep the same five-module map and six-dimension spotlight controls, so that drawer and map semantics do not contradict each other.
 23. As a user, I want concise node labels backed by original text references, so that the map stays readable and source-checkable.
 24. As a user, I want node details to retain both raw and refined text, so that I can verify model-generated wording against the original.
 25. As a later user, I want to edit refined node titles, so that the map can match my own understanding.
@@ -56,13 +56,14 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 32. As a later user, I want to delete a node from the map without deleting the original DeepSeek conversation, so that I can clean the map safely.
 33. As a later user, I want deleted nodes to be recoverable, so that mistakes are reversible.
 34. As a user, I want the plugin to preserve source links and message-level positioning, so that clicking a node can return me to the original conversation.
-35. As a user, I want node jump-back to work at message level, so that I can quickly find the original question or answer.
-36. As a user, I want paragraph-level highlighting when possible, so that the relevant answer fragment is easier to inspect.
+35. As a user, I want node jump-back to target the original user question, so that I can quickly find the exact point where I asked it.
+36. As a user, I want the jump viewport to include the immediately following AI answer when possible, so that I can inspect answer context after locating my question.
 37. As a user, I want the plugin to fail gracefully when precise positioning is unavailable, so that I still land near the original conversation.
 38. As a user, I want the plugin to pause when I switch to another DeepSeek conversation in the same tab, so that unrelated content does not pollute the paper map.
 39. As a user, I want session-switch reminders to be non-modal and low-pressure, so that the tool does not interrupt my work.
 40. As a user, I want to resume or rebind a paused tab, so that I can continue the correct literature session.
 41. As a user, I want to import the current DeepSeek page, so that I can generate a map from an already-started conversation.
+41a. As a user, I want an explicit deep capture action that can load currently available history with progress and cancellation, so that I do not need to manually scroll before importing long conversations.
 42. As a user, I want to paste DeepSeek sharing links for import, so that previous conversations can be reused when parsing works.
 43. As a user, I want a fallback to paste conversation text, so that I can still create a map when a link cannot be parsed.
 44. As a user, I want batch import links to show per-link status, so that I know which conversations succeeded, failed, or need manual opening.
@@ -80,9 +81,9 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 56. As a later user, I want to delete a single literature session, so that I can remove one paper without resetting everything.
 57. As a later user, I want to remove raw message snapshots while keeping the map, so that I can reduce privacy exposure while preserving structure.
 58. As a developer, I want the first implementation to use mock outputs and local rules, so that the extension flow can be validated before model integration.
-59. As a normal user, I later want the default model service to work without API setup, so that I can use model-powered extraction immediately.
+59. As a normal user, I later want the default model service to work without API setup, so that I can use model-powered question classification and refinement immediately.
 60. As an advanced user, I later want to configure my own DeepSeek API Key or compatible endpoint, so that I can control model cost and data flow.
-61. As a developer, I want temporary backend debug logs after real model integration begins, so that extraction and classification quality can be diagnosed.
+61. As a developer, I want temporary backend debug logs after real model integration begins, so that question classification and refinement quality can be diagnosed.
 62. As a user, I want Markdown export, so that I can reuse the map in notes, reports, or Obsidian.
 63. As a later user, I want PNG export from the full-screen mind map, so that I can share or include the visual structure in a presentation.
 64. As a later user, I want export options for raw or refined mode, so that the exported artifact matches my purpose.
@@ -105,20 +106,20 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 - Use a low-interruption notification pattern: pet state changes first, drawer banner or non-modal prompt only when the user interacts or continues in the new session.
 - Capture visible DeepSeek conversation messages as normalized conversation turns with role, text, source metadata, message index, text hash, and best-effort locator data.
 - Do not promise direct access to PDFs uploaded inside DeepSeek. Treat PDF content as out of scope unless later provided by the user through an explicit plugin flow.
-- Generate reading trail map nodes from both user questions and AI answers, but keep stable hierarchy: question nodes are primary nodes, answer key points are child nodes.
-- Keep map root organized by six fixed content dimensions: 概述, 方法, 实验, 结果, 讨论, 应用.
-- Store question intent/cognitive stage as a node label or filter dimension: 看懂, 理清, 评判, 会用. These correspond roughly to what it is, why/how it works, whether it is convincing, and how to use it.
+- Generate formal reading trail map nodes from user original questions only. Use DeepSeek API for question-level dual classification and optional refined question labels, with input limited to the user question plus literature/session title; use AI answers only as local supporting context/evidence preview.
+- Keep the formal map organized by five fixed exploration modules: 泛泛概览, 聚焦追问, 深度剖析, 批判评价, 拓展迁移. These branches remain visible even when empty.
+- Store one content dimension on every question node: 概述, 方法, 实验, 结果, 讨论, or 应用. The left-side dimension controls spotlight highlighting and dimming; it does not hide nodes or reflow the five-module map.
 - Keep category customization out of scope. Users may move nodes between fixed categories but cannot create custom categories in MVP.
-- Display drawer content as a compact source-jump list. Display full-screen content as a six-category compact mind map; this is the primary MVP review surface.
+- Display drawer content as a compact source-jump list. Display full-screen content as a five-module compact mind map with six-dimension spotlight controls; this is the primary MVP review surface.
 - Do not implement automatic topic clustering in MVP. Similarity handling is limited to duplicate/similar node merge workflows.
-- Preserve raw and refined text in data, but the current lean MVP UI uses one concise source-backed label per node instead of a raw/refined display switch.
+- Preserve raw and refined question text in data. The map offers raw-question and refined-question display modes, and both modes jump to the same original user question.
 - Generate refined text as an automatic suggestion. Per-node accept/regenerate/edit controls are deferred until after source-jump reliability is proven. Keep original source text read-only.
 - Manual user edits remain a data-contract concern for future editing UI. Later model runs may fill missing fields or propose updates, but must not silently overwrite edited fields once editing is reintroduced.
 - Use only three core node states: 分析中, 已完成, 需确认.
 - Treat hidden/deleted, user-edited, starred, annotated, and error information as metadata retained for compatibility, not as required controls in the lean MVP map UI.
 - Soft-delete/recover controls are deferred; the lean MVP focuses on capture, concise map generation, source binding, jump-back, session star, and Markdown export.
-- Store source references on nodes so message-level jump-back can be attempted.
-- Promise message-level jump-back in MVP. Paragraph-level highlight is best-effort.
+- Store source references on question nodes so jump-back can target the original user question in the DeepSeek provider page source.
+- Promise user-question-level jump-back in MVP. Showing the immediately following answer context is best-effort but should be preferred when the page layout allows it.
 - Support current-page import as the most reliable historical import path.
 - Support DeepSeek share-link import as best-effort. If parsing fails, guide the user to open the link and use current-page import, or paste text manually.
 - Support pasted text import as a fallback. Pasted text can generate a map but has weaker jump-back ability.
@@ -128,33 +129,33 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 - Use local-first storage for literature sessions, map nodes, source metadata, node-referenced message snapshots, annotations, stars, and soft-delete state.
 - Save only messages referenced by generated nodes by default, not entire conversation transcripts.
 - Keep storage primitives for data-clearing operations, but remove them from the primary lean MVP map UI until privacy/settings screens are intentionally designed.
-- First implementation uses mock outputs and local rules for extraction, classification, refinement, and merge suggestions.
-- Real model integration is a second phase. In that phase, the default model path uses a backend model service, while advanced settings allow user-provided DeepSeek API Key or compatible endpoint.
-- During backend-model debug phase, backend may temporarily retain model request raw text for debugging. Formal release must define retention, access, and deletion rules.
+- First implementation uses local rules for capture, node creation, map rendering, source jumps, and merge suggestions; DeepSeek API is reserved for question-level dual classification and refined question labels.
+- Real model integration is limited to the question classifier/refiner. The default model path may later use a backend model service, while advanced settings allow user-provided DeepSeek API Key or compatible endpoint.
+- During backend-model debug phase, backend may temporarily retain model request question text and literature/session title for debugging. Formal release must define retention, access, and deletion rules.
 - Show privacy notice before first binding a DeepSeek conversation. It must explain page reading, local snapshots, and the future model-service transfer path once real model integration is enabled.
-- Export Markdown grouped by the six fixed dimensions, including question nodes, AI answer key points, source links, and question-intent/cognitive-stage labels. Markdown must remain a strict hierarchy suitable for later OPML/export conversion.
+- Export Markdown grouped by the five exploration modules, with each question carrying its content dimension, raw/refined label, source link, and optional AI-answer evidence preview. Markdown must remain a strict hierarchy suitable for later OPML/export conversion.
 - Defer PNG export and raw/refined export options until the compact map layout stabilizes.
 - Treat OPML export as a stretch goal. XMind export remains out of scope for MVP.
 - Preserve AI answer Markdown, especially headings, lists, and table text. MVP does not need advanced table visualization, but table-related content should be preserved as source-backed summary nodes.
-- During current-page import, attempt to load all currently loadable DeepSeek history. During real-time listening, do not force-scroll the user's active conversation.
+- During current-page import or deep capture, attempt to load all currently loadable DeepSeek history only after explicit user action. During real-time listening, never force-scroll the user's active conversation.
 - The first implementation should be organized around deep modules with stable interfaces: DeepSeek adapter, conversation normalizer, session binder, map generation orchestrator, mock/local-rule generator, map node store, future model service client boundary, import pipeline, export pipeline, and privacy/settings manager.
 
 ## Testing Decisions
 
 - Tests should verify observable behavior and data contracts, not internal DOM traversal implementation details.
-- The DeepSeek adapter should be tested with representative saved DOM/message fixtures so extraction handles user messages, AI messages, streaming completion, and conversation switching.
+- The DeepSeek adapter should be tested with representative saved DOM/message fixtures so capture handles user messages, AI messages, streaming completion, and conversation switching.
 - The conversation normalizer should be tested as a pure module: raw adapter output in, normalized turns out.
 - The session binder should be tested for binding, reload persistence, tab change handling, and conversation ID change pause behavior.
-- The map generation orchestrator should be tested with mock/local-rule responses, verifying question-primary hierarchy and AI-answer child node creation.
-- The classifier/tagger contract should be tested with fixed examples for the six content dimensions and four cognitive stages.
+- The map generation orchestrator should be tested with local-rule and API-shaped responses, verifying user-question-only formal nodes, dual classification fields, refined question labels, and AI-answer supporting evidence fields.
+- The classifier/refiner contract should be tested with fixed examples for the six content dimensions, five exploration modules, and concise refined question text.
 - The merge workflow should be tested for high-confidence auto-merge, low-confidence confirm-needed output, and preservation of user edits, stars, annotations, and source references.
 - The local storage repository should be tested for create/update/delete/recover literature sessions, soft-deleted nodes, raw snapshot deletion, and map-structure preservation.
-- The import pipeline should be tested for current-page import, successful link parse, failed link fallback, and pasted text import.
+- The import pipeline should be tested for current-page import, explicit deep capture with progress/cancel behavior, successful link parse, failed link fallback, and pasted text import.
 - The provided short, long-history, and Markdown/table DeepSeek sharing links should be used as manual QA samples for parsing, long-conversation handling, and formatting behavior.
-- Current-page import should be tested for long conversations where earlier content must be loaded before extraction.
+- Explicit deep capture should be tested for long conversations where earlier content must be loaded before question capture, and normal listening should be tested to ensure it does not auto-scroll.
 - Markdown-heavy AI answers should be tested with headings, lists, code-like blocks, and table text to verify source preservation.
 - The lean export pipeline should be tested through generated Markdown text. PNG export tests move to the later visual-export phase.
-- UI tests should cover first-use binding, privacy prompt, drawer opening, state display, category highlight/filter, source-backed node rendering, and jump-back. Node detail editing, per-node star, annotation, soft delete, and recovery tests move to the later node-management phase.
+- UI tests should cover first-use binding, privacy prompt, drawer opening, state display, six-dimension spotlight highlighting/dimming, five-module rendering, raw/refined question display, source-backed node rendering, and user-question jump-back. Node detail editing, per-node star, annotation, soft delete, and recovery tests move to the later node-management phase.
 - Manual UI QA should check against the saved logged-in DeepSeek screenshot notes for mascot placement, drawer collision, composer avoidance, and message-level jump-back.
 - Permission validation should verify the extension manifest only requests DeepSeek host permissions by default.
 - Manual acceptance testing should run on a real DeepSeek conversation because the live site DOM and navigation behavior are a core dependency.
@@ -177,14 +178,14 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 - Custom user-defined content categories.
 - Original text editing.
 - Rich-text annotation or arbitrary source highlighting inside DeepSeek.
-- Guaranteed paragraph-level jump-back.
+- Guaranteed AI-answer paragraph-level jump-back.
 - Guaranteed parsing of every DeepSeek sharing link.
 
 ## Further Notes
 
 - The product should preserve the feeling of staying inside the DeepSeek conversation. The cat mascot and drawer should be present but low-pressure.
 - The most important MVP proof is not visual polish alone; it is the chain from DeepSeek conversation capture to a single-paper reading trail map to node jump-back.
-- The prototype image clarified that the default map should not use cognitive stages as the primary branches. The six literature content dimensions are the default structure.
+- The prototype image clarified the current structure: five exploration modules are the formal map branches, while the six literature content dimensions are left-side spotlight controls. Older cognitive-stage wording is legacy language for this direction.
 - History is deliberately minimal in MVP. It should make recent and starred literature sessions findable, not become a full knowledge base.
 - The debug-stage decision to save backend request raw text is acceptable for development, but must be revisited before any public or semi-public release.
 - The implementation should make ChatGPT support possible later by isolating DeepSeek-specific parsing in an adapter, but no ChatGPT behavior should be included in MVP acceptance.
