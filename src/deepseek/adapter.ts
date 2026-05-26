@@ -79,6 +79,18 @@ export function jumpToLocator(
   return true;
 }
 
+export function activateDeepSeekQuestionNavigation(textQuote?: string, root: ParentNode = document): boolean {
+  const quote = textQuote?.replace(/\s+/g, " ").trim();
+  if (!quote) return false;
+  const navigation = bestQuestionNavigation(root);
+  if (!navigation) return false;
+  markQuestionNavigation(navigation.container, navigation.items);
+  const target = navigation.items.find((item) => candidateTextMatchesQuote(item.text, quote) || candidateTextMatchesQuote(quote, item.text));
+  if (!target) return false;
+  target.element.click();
+  return true;
+}
+
 export function shouldScrollIntoView(
   rect: Pick<DOMRect, "top" | "bottom">,
   viewport: { width: number; height: number },
@@ -116,24 +128,29 @@ function findLocatorTarget(selector?: string, textQuote?: string, messageIndex?:
   const quote = textQuote?.replace(/\s+/g, " ").trim();
   if (selector) {
     const selected = document.querySelector<HTMLElement>(selector);
+    if (selected && quote && isInsideQuestionNavigation(selected)) {
+      const visibleQuestion = findSmallestTextMatch(document, quote, { excludeQuestionNavigation: true });
+      if (visibleQuestion) return visibleQuestion;
+    }
     const matched = selected && quote ? findSmallestTextMatch(selected, quote) : selected;
     if (matched) return matched;
   }
   if (typeof messageIndex === "number") {
     const selected = document.querySelector<HTMLElement>(`[data-tree-mvp-message-index="${messageIndex}"]`);
-    const indexedMatch = selected && quote ? findSmallestTextMatch(selected, quote) : selected;
+    const indexedMatch = selected && quote ? findSmallestTextMatch(selected, quote, { excludeQuestionNavigation: true }) : selected;
     if (indexedMatch) return indexedMatch;
-    const indexedMessages = [...document.querySelectorAll<HTMLElement>("[data-tree-mvp-message-index]")];
+    const indexedMessages = [...document.querySelectorAll<HTMLElement>("[data-tree-mvp-message-index]")].filter((element) => !isInsideQuestionNavigation(element));
     const nearby = indexedMessages[Math.min(Math.max(0, messageIndex), indexedMessages.length - 1)];
-    const nearbyMatch = nearby && quote ? findSmallestTextMatch(nearby, quote) : nearby;
+    const nearbyMatch = nearby && quote ? findSmallestTextMatch(nearby, quote, { excludeQuestionNavigation: true }) : nearby;
     if (nearbyMatch) return nearbyMatch;
   }
   if (!quote) return undefined;
-  return findSmallestTextMatch(document, quote);
+  return findSmallestTextMatch(document, quote, { excludeQuestionNavigation: true }) ?? findSmallestTextMatch(document, quote);
 }
 
-function findSmallestTextMatch(root: ParentNode, quote: string): HTMLElement | undefined {
+function findSmallestTextMatch(root: ParentNode, quote: string, options: { excludeQuestionNavigation?: boolean } = {}): HTMLElement | undefined {
   return [...root.querySelectorAll<HTMLElement>("div, section, article, p, li, h1, h2, h3, h4")]
+    .filter((element) => !options.excludeQuestionNavigation || !isInsideQuestionNavigation(element))
     .filter((element) => candidateTextMatchesQuote(visibleText(element), quote))
     .sort((left, right) => visibleText(left).length - visibleText(right).length)[0];
 }
@@ -304,6 +321,18 @@ function findMessageCandidates(root: ParentNode): RawMessageCandidate[] {
 }
 
 function findDeepSeekQuestionNavigationCandidates(root: ParentNode): RawMessageCandidate[] {
+  const best = bestQuestionNavigation(root);
+  if (!best) return [];
+  const items = dedupeByText(best.items);
+  markQuestionNavigation(best.container, items);
+  return items.map((item) => ({
+    element: findVisibleChatQuestionElement(root, item.text, best.container) ?? item.element,
+    role: "user",
+    text: item.text
+  }));
+}
+
+function bestQuestionNavigation(root: ParentNode): { container: HTMLElement; items: Array<{ element: HTMLElement; text: string }> } | undefined {
   const containerSelectors = [
     "aside",
     "nav",
@@ -319,13 +348,55 @@ function findDeepSeekQuestionNavigationCandidates(root: ParentNode): RawMessageC
     "div"
   ];
   const containers = uniqueElements(containerSelectors.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]));
-  const ranked = containers
+  return containers
     .map((container) => ({ container, items: questionNavigationItems(container), score: scoreQuestionNavigationContainer(container) }))
     .filter((candidate) => candidate.items.length >= 2 && candidate.score > 0)
-    .sort((left, right) => right.score - left.score);
-  const best = ranked[0];
-  if (!best) return [];
-  return dedupeByText(best.items).map((item) => ({ element: item.element, role: "user", text: item.text }));
+    .sort((left, right) => right.score - left.score)[0];
+}
+
+function findVisibleChatQuestionElement(root: ParentNode, questionText: string, navigationRoot: HTMLElement): HTMLElement | undefined {
+  const selectors = [
+    "[data-message-author-role]",
+    "[data-testid*='conversation-turn']",
+    "[class*='message']",
+    "[class*='chat'] article",
+    "article",
+    "main div",
+    "main p"
+  ];
+  const questionKey = normalizeQuestionNavText(questionText);
+  const candidates = uniqueElements(selectors.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]))
+    .filter((element) => element !== navigationRoot && !navigationRoot.contains(element) && !element.closest?.("#tree-mvp-root"))
+    .map((element) => ({ element, text: cleanDeepSeekUserQuestionText(visibleText(element)), role: inferRole(element, visibleText(element)) }))
+    .filter((candidate) => candidate.text && candidate.role !== "assistant")
+    .map((candidate) => ({ ...candidate, score: scoreVisibleQuestionMatch(candidate.element, candidate.text, candidate.role, questionText, questionKey) }))
+    .filter((candidate) => candidate.score > 0)
+    .sort((left, right) => right.score - left.score || left.text.length - right.text.length);
+  return candidates[0]?.element;
+}
+
+function scoreVisibleQuestionMatch(element: HTMLElement, candidateText: string, role: ConversationRole, questionText: string, questionKey: string): number {
+  const candidateKey = normalizeQuestionNavText(candidateText);
+  if (!candidateKey || candidateText.length > Math.max(420, questionText.length + 180)) return 0;
+  let score = 0;
+  if (candidateKey === questionKey) score += 1000;
+  else if (candidateKey.includes(questionKey) || questionKey.includes(candidateKey)) score += 650;
+  else if (candidateTextMatchesQuote(candidateText, questionText)) score += 420;
+  if (score === 0) return 0;
+  if (role === "user") score += 220;
+  const attrs = `${element.getAttribute("data-message-author-role") ?? ""} ${element.getAttribute("class") ?? ""}`;
+  if (/user|human|用户|我/.test(attrs)) score += 140;
+  if (/article/i.test(element.tagName)) score += 40;
+  return score;
+}
+
+function markQuestionNavigation(container: HTMLElement, items: Array<{ element: HTMLElement }>): void {
+  container.setAttribute("data-tree-mvp-question-nav-root", "true");
+  items.forEach((item) => item.element.setAttribute("data-tree-mvp-question-nav-item", "true"));
+}
+
+function isInsideQuestionNavigation(element: HTMLElement): boolean {
+  return Boolean(element.closest?.("[data-tree-mvp-question-nav-root], [data-tree-mvp-question-nav-item]"));
 }
 
 function questionNavigationItems(container: HTMLElement): Array<{ element: HTMLElement; text: string }> {
@@ -349,11 +420,15 @@ function scoreQuestionNavigationContainer(container: HTMLElement): number {
   const uniqueQuestionCount = new Set(items.map((item) => normalizeQuestionNavText(item.text))).size;
   if (uniqueQuestionCount < 2) return 0;
   const text = visibleText(container);
-  const noisyNavigationPenalty = /开启新对话|昨天|7 天内|30 天内|内容由 AI 生成|给 DeepSeek 发送消息/.test(text) ? 500 : 0;
-  const longParagraphPenalty = Math.floor(text.length / 1200) * 80;
+  const attrs = `${container.tagName} ${container.getAttribute("class") ?? ""} ${container.getAttribute("role") ?? ""} ${container.getAttribute("aria-label") ?? ""}`;
+  const noisyNavigationPenalty = /开启新对话|昨天|7 天内|30 天内|内容由 AI 生成|给 DeepSeek 发送消息/.test(text) ? 700 : 0;
+  const chatContentPenalty = /message|chat|markdown|prose|answer|assistant|main/i.test(attrs) ? 720 : 0;
+  const nestedAnswerPenalty = items.some((item) => /^\d+[.、]\s*为什么|^\d+[.、]\s*什么|^能否|^总结$/.test(item.text)) ? 260 : 0;
+  const longParagraphPenalty = Math.floor(text.length / 700) * 180;
   const rect = typeof container.getBoundingClientRect === "function" ? container.getBoundingClientRect() : undefined;
-  const rightRailBonus = rect && window.innerWidth > 0 && rect.left > window.innerWidth * 0.5 ? 180 : 0;
-  return uniqueQuestionCount * 120 + rightRailBonus - noisyNavigationPenalty - longParagraphPenalty;
+  const rightRailBonus = rect && window.innerWidth > 0 && rect.left > window.innerWidth * 0.58 ? 1400 : 0;
+  const semanticNavBonus = /aside|nav|toc|anchor|outline|catalog|context|side|right|navigation/i.test(attrs) ? 420 : 0;
+  return uniqueQuestionCount * 120 + rightRailBonus + semanticNavBonus - noisyNavigationPenalty - chatContentPenalty - nestedAnswerPenalty - longParagraphPenalty;
 }
 
 function dedupeByText(items: Array<{ element: HTMLElement; text: string }>): Array<{ element: HTMLElement; text: string }> {

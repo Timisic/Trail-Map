@@ -1,4 +1,4 @@
-import { extractDeepSeekTurns, getDeepSeekConversationId, jumpToLocator, sourceMatchesCurrentConversation, type SourceJumpScrollBehavior } from "../deepseek/adapter";
+import { activateDeepSeekQuestionNavigation, extractDeepSeekTurns, getDeepSeekConversationId, jumpToLocator, sourceMatchesCurrentConversation, type SourceJumpScrollBehavior } from "../deepseek/adapter";
 import { loadDeepSeekHistory } from "../deepseek/historyLoader";
 import { type LiteratureSession, type NormalizedTurn, type ReadingTrailNode } from "../domain/types";
 import { applyModelMapResponse } from "../domain/modelApplier";
@@ -10,7 +10,6 @@ import { createDefaultRepository } from "../storage/repository";
 
 const ROOT_ID = "tree-mvp-root";
 const repo = createDefaultRepository();
-const PREVIEW_NODE_LIMIT = 8;
 
 interface ContentState {
   open: boolean;
@@ -196,7 +195,7 @@ function boundTemplate(session: LiteratureSession): string {
 }
 
 function compactPreviewTemplate(session: LiteratureSession): string {
-  const items = questionNodes(session.nodes).slice(0, PREVIEW_NODE_LIMIT);
+  const items = questionNodes(session.nodes);
   return `
     <section class="preview">
       <div class="preview-head">
@@ -469,10 +468,20 @@ async function jumpToIncomingLocator(payload?: {
   messageIndex?: number;
 }): Promise<boolean> {
   ensurePageLocatorsIndexed();
+  if (payload?.textQuote && activateDeepSeekQuestionNavigation(payload.textQuote)) {
+    await sleep(450);
+    ensurePageLocatorsIndexed();
+    const resolvedAfterNav = jumpToLocator(undefined, payload.textQuote, payload.textAnchor, payload.scrollBehavior);
+    if (resolvedAfterNav) return true;
+  }
   const direct = jumpToLocator(payload?.selector, payload?.textQuote, payload?.textAnchor, payload?.scrollBehavior, payload?.messageIndex);
   if (direct) return true;
   setStatusMessage("目标历史未加载；请点击“深度导入历史”后再回跳");
   return false;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function locatorMatchesCurrentConversation(locator: ReadingTrailNode["sourceRefs"][number]["locator"]): boolean {

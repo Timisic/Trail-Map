@@ -41,17 +41,24 @@ export async function generateMapWithDeepSeek(request: ModelMapRequest, settings
           {
             role: "system",
             content:
-              "你是论文阅读问题分类器。只输出严格 JSON 对象，不要 Markdown，不要解释。只处理用户原始问题；不要生成导图结构、回答要点、sourceQuote 或 AI 回答摘要。dimension 必须是：概述、方法、实验、结果、讨论、应用。explorationModule 必须是：泛泛概览、聚焦追问、深度剖析、批判评价、拓展迁移。refinedQuestion 是 6-18 字中文短标题，保留问题核心并可回跳到原问题。"
+              "你是论文阅读问题分类器。只输出严格 JSON 对象，不要 Markdown，不要解释。只处理用户原始问题；不要生成导图结构、回答要点、sourceQuote 或 AI 回答摘要。dimension 必须是：概述、方法、实验、结果、讨论、应用。explorationModule 必须是：泛泛概览、聚焦追问、深度剖析、批判评价、拓展迁移。refinedQuestion 是 4-18 字中文短标题，保留问题核心和可识别词，不写答案，不新增结论。"
           },
           {
             role: "user",
             content: JSON.stringify({
               task: "为每个用户原始问题生成双分类和精简问题标题。",
               rules: [
-                "每个输入 question 必须最多输出 1 个 node，questionTurnId 必须等于输入 id。",
+                "每个输入 question 必须输出且最多输出 1 个 node，questionTurnId 必须等于输入 id。",
                 "只根据用户问题文本和文献标题分类；不要使用或猜测 AI 回答内容。",
-                "dimension 表示论文内容维度；explorationModule 表示提问方式/探索模块。",
-                "refinedQuestion 只精简用户问题，不新增答案、结论或证据。"
+                "dimension 表示论文内容维度：概述=总结/翻译/背景/基本定义；方法=模型/机制/变量/公式/推导/研究方法；实验=实验设计/材料/流程/数据采集；结果=图表/发现/数值/均衡区域/结果解释；讨论=局限/可信度/矛盾/评价/为什么说法成立；应用=现实例子/迁移到其他领域/投资或实践关系。",
+                "explorationModule 表示提问方式：泛泛概览=通读总结/翻译/整体理解；聚焦追问=单个概念、术语、参数或句子的定点追问；深度剖析=为什么/如何/机制/关系/推导的深入解释；批判评价=质疑、比较、限制、可信度、是否合理；拓展迁移=生活例子、跨领域应用、后续研究或实践迁移。",
+                "refinedQuestion 只精简用户问题，优先保留名词和疑问焦点；不要新增答案、结论或证据；不要写成陈述句。"
+              ],
+              examples: [
+                { text: "什么是公共物品博弈？", dimension: "概述", explorationModule: "聚焦追问", refinedQuestion: "公共物品博弈是什么" },
+                { text: "图2中的彩色和灰色区域中的每个点意味着什么？", dimension: "结果", explorationModule: "聚焦追问", refinedQuestion: "图2区域点含义" },
+                { text: "生活中有哪些公共物品博弈的例子？", dimension: "应用", explorationModule: "拓展迁移", refinedQuestion: "公共物品博弈例子" },
+                { text: "为什么完全背叛也在彩色区域？", dimension: "讨论", explorationModule: "批判评价", refinedQuestion: "完全背叛为何入区" }
               ],
               outputSchema: {
                 nodes: [

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countVisibleMapPresentationNodes, getNodeExplorationModule, hiddenMapTopLevelNodeCount, visibleMapChildNodes, visibleMapTopLevelNodes } from "./mapPresentation";
+import { allMapTopLevelNodes, countVisibleMapPresentationNodes, getNodeExplorationModule, hiddenMapTopLevelNodeCount, visibleMapChildNodes, visibleMapTopLevelNodes } from "./mapPresentation";
 import type { ExplorationModule, ReadingTrailNode } from "./types";
 
 describe("map presentation", () => {
@@ -9,6 +9,13 @@ describe("map presentation", () => {
     expect(visibleMapTopLevelNodes(nodes, "深度剖析")).toHaveLength(4);
     expect(visibleMapTopLevelNodes(nodes, "深度剖析", true)).toHaveLength(6);
     expect(hiddenMapTopLevelNodeCount(nodes, "深度剖析")).toBe(2);
+  });
+
+
+  it("can present every original question in a module without collapsing the formal map", () => {
+    const nodes = Array.from({ length: 6 }, (_, index) => node(`q${index}`, "聚焦追问"));
+
+    expect(allMapTopLevelNodes(nodes, "聚焦追问")).toHaveLength(6);
   });
 
   it("counts visible question nodes across modules and ignores child nodes", () => {

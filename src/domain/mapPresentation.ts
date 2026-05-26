@@ -7,8 +7,13 @@ export function getNodeExplorationModule(node: ReadingTrailNode): ExplorationMod
   return node.explorationModule ?? explorationModuleFromLegacyIntent(node.intent);
 }
 
+
+export function allMapTopLevelNodes(nodes: ReadingTrailNode[], module: ExplorationModule): ReadingTrailNode[] {
+  return sortPresentationNodes(nodes.filter((node) => node.type === "question" && getNodeExplorationModule(node) === module && !node.deleted));
+}
+
 export function visibleMapTopLevelNodes(nodes: ReadingTrailNode[], module: ExplorationModule, expanded = false): ReadingTrailNode[] {
-  const candidates = sortPresentationNodes(nodes.filter((node) => node.type === "question" && getNodeExplorationModule(node) === module && !node.deleted));
+  const candidates = allMapTopLevelNodes(nodes, module);
   return expanded ? candidates : candidates.slice(0, DEFAULT_MAP_TOP_LEVEL_NODES_PER_MODULE);
 }
 

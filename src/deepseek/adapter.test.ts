@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { candidateTextMatchesQuote, cleanDeepSeekUserQuestionText, extractDeepSeekTurns, getDeepSeekConversationId, sourceMatchesCurrentConversation, shouldScrollIntoView } from "./adapter";
+import { activateDeepSeekQuestionNavigation, candidateTextMatchesQuote, cleanDeepSeekUserQuestionText, extractDeepSeekTurns, getDeepSeekConversationId, sourceMatchesCurrentConversation, shouldScrollIntoView } from "./adapter";
 
 describe("DeepSeek source identity", () => {
   it("uses the shared conversation slug instead of volatile query parameters", () => {
@@ -68,6 +68,57 @@ describe("DeepSeek original question extraction", () => {
     expect(turns.every((turn) => turn.role === "user")).toBe(true);
     expect(turns.map((turn) => turn.text).join("\n")).not.toContain("公共物品博弈中的合作行为");
   });
+
+
+  it("keeps DeepSeek's compact right rail ahead of AI answer headings that look like questions", () => {
+    installDomGlobals();
+    const root = fakeRoot([
+      fakeElement("aside", "deepseek-right-question-nav", [
+        fakeElement("button", "right-rail-item", [], "总结文章内容"),
+        fakeElement("button", "right-rail-item", [], "图2中的彩色和灰色区域中的每个点意味着什么？")
+      ], "", 900),
+      fakeElement("div", "chat-message-list", [
+        fakeElement("div", "answer-heading", [], "2. 为什么阈值博弈可以在单次中实现社会最优？"),
+        fakeElement("div", "answer-heading", [], "为什么在阈值博弈中，全背叛不是纳什均衡点？"),
+        fakeElement("div", "answer-heading", [], "1. 为什么全背叛是纳什均衡？"),
+        fakeElement("div", "answer-heading", [], "能否达到阈值？")
+      ], "", 200)
+    ]);
+
+    const turns = extractDeepSeekTurns(root as unknown as ParentNode, "https://chat.deepseek.com/share/test");
+
+    expect(turns.map((turn) => turn.text)).toEqual(["总结文章内容", "图2中的彩色和灰色区域中的每个点意味着什么？"]);
+  });
+
+  it("uses the visible chat question as the source locator when the right rail supplies the question list", () => {
+    installDomGlobals();
+    const navButton = fakeElement("button", "right-rail-item", [], "什么是公共物品博弈？");
+    const otherNavButton = fakeElement("button", "right-rail-item", [], "总结文章内容");
+    const chatQuestion = fakeElement("article", "message user", [], "什么是公共物品博弈？");
+    const root = fakeRoot([
+      fakeElement("aside", "deepseek-right-question-nav", [otherNavButton, navButton], "", 900),
+      fakeElement("main", "chat-message-list", [chatQuestion])
+    ]);
+
+    const turns = extractDeepSeekTurns(root as unknown as ParentNode, "https://chat.deepseek.com/share/test");
+
+    expect(turns.map((turn) => turn.text)).toEqual(["总结文章内容", "什么是公共物品博弈？"]);
+    const matchedTurn = turns.find((turn) => turn.text === "什么是公共物品博弈？");
+    expect(matchedTurn).toBeDefined();
+    expect(chatQuestion.getAttribute("data-tree-mvp-message-id")).toBe(matchedTurn?.id);
+    expect(navButton.getAttribute("data-tree-mvp-message-id")).toBeNull();
+  });
+
+  it("can activate the DeepSeek question navigation before resolving a not-yet-visible source", () => {
+    installDomGlobals();
+    const first = fakeElement("button", "right-rail-item", [], "总结文章内容");
+    const target = fakeElement("button", "right-rail-item", [], "图2中的彩色和灰色区域中的每个点意味着什么？");
+    const root = fakeRoot([fakeElement("aside", "deepseek-right-question-nav", [first, target], "", 900)]);
+
+    expect(activateDeepSeekQuestionNavigation("图2中的彩色和灰色区域", root as unknown as ParentNode)).toBe(true);
+    expect(first.clickCount).toBe(0);
+    expect(target.clickCount).toBe(1);
+  });
 });
 
 describe("DeepSeek user question cleanup", () => {
@@ -101,6 +152,7 @@ class FakeElement {
   children: FakeElement[];
   private attributes: Record<string, string>;
   private rectLeft: number;
+  clickCount = 0;
 
   constructor(tagName: string, className: string, children: FakeElement[] = [], innerText = "", rectLeft = 0, attributes: Record<string, string> = {}) {
     this.tagName = tagName.toUpperCase();
@@ -113,6 +165,7 @@ class FakeElement {
 
   querySelectorAll<T = FakeElement>(selector: string): T[] {
     const descendants = this.descendants();
+    if (selector.trim() === "*") return descendants as T[];
     return descendants.filter((element) => element.matchesAny(selector)) as T[];
   }
 
@@ -123,6 +176,14 @@ class FakeElement {
 
   setAttribute(name: string, value: string): void {
     this.attributes[name] = value;
+  }
+
+  click(): void {
+    this.clickCount += 1;
+  }
+
+  contains(other: FakeElement): boolean {
+    return other === this || this.children.some((child) => child.contains(other));
   }
 
   getBoundingClientRect(): Pick<DOMRect, "left"> {
