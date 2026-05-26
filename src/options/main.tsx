@@ -1,25 +1,34 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CONTENT_DIMENSIONS, type ContentDimension, type LiteratureSession, type NodeSourceRef, type ReadingTrailNode } from "../domain/types";
+import {
+  countVisibleMapPresentationNodes,
+  hiddenMapTopLevelNodeCount,
+  visibleMapChildNodes,
+  visibleMapTopLevelNodes
+} from "../domain/mapPresentation";
+import { bestSourceRef, jumpQuoteForSourceRef } from "../domain/sourceBinding";
 import { exportSessionMarkdown } from "../export/markdown";
-import { createDefaultRepository } from "../storage/repository";
+import { createDefaultRepository, DEFAULT_MODEL_SETTINGS, type StoredModelSettings } from "../storage/repository";
 import "./styles.css";
 
 const repo = createDefaultRepository();
-const DIMENSION_META: Record<ContentDimension, { color: string; side: "left" | "right" }> = {
-  概述: { color: "#f59e0b", side: "left" },
-  方法: { color: "#fb923c", side: "left" },
-  实验: { color: "#ef4444", side: "left" },
-  结果: { color: "#f97316", side: "right" },
-  讨论: { color: "#d97706", side: "right" },
-  应用: { color: "#10b981", side: "right" }
+const DIMENSION_META: Record<ContentDimension, { color: string }> = {
+  概述: { color: "#2563eb" },
+  方法: { color: "#0891b2" },
+  实验: { color: "#7c3aed" },
+  结果: { color: "#16a34a" },
+  讨论: { color: "#dc2626" },
+  应用: { color: "#ca8a04" }
 };
-const MAX_CHILDREN_PER_NODE = 4;
 
 function App() {
   const [sessions, setSessions] = useState<LiteratureSession[]>([]);
   const [selectedId, setSelectedId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get("sessionId") ?? undefined);
   const [activeDimension, setActiveDimension] = useState<ContentDimension | "全部">("全部");
+  const [expandedDimensions, setExpandedDimensions] = useState<Set<ContentDimension>>(() => new Set());
+  const [modelSettings, setModelSettings] = useState<StoredModelSettings>(DEFAULT_MODEL_SETTINGS);
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
   const selected = sessions.find((session) => session.id === selectedId) ?? sessions[0];
   const visibleDimensions = useMemo(
     () => CONTENT_DIMENSIONS.filter((dimension) => activeDimension === "全部" || activeDimension === dimension),
@@ -28,6 +37,7 @@ function App() {
 
   useEffect(() => {
     void refresh();
+    void refreshModelSettings();
   }, []);
 
   async function refresh() {
@@ -36,27 +46,25 @@ function App() {
     setSelectedId((current) => current && next.some((session) => session.id === current) ? current : next[0]?.id);
   }
 
+  async function refreshModelSettings() {
+    const next = await repo.getModelSettings();
+    setModelSettings(next);
+    setApiKeyDraft(next.apiKey ?? "");
+  }
+
+  async function saveModelSettings(patch: Partial<StoredModelSettings>) {
+    const next = await repo.saveModelSettings({ ...modelSettings, ...patch });
+    setModelSettings(next);
+    setApiKeyDraft(next.apiKey ?? "");
+  }
+
   async function toggleStar(session: LiteratureSession) {
     await repo.upsertSession({ ...session, starred: !session.starred });
     await refresh();
   }
 
-  async function deleteSession(sessionId: string) {
-    if (!window.confirm("删除这篇文献会话？原始 DeepSeek 对话不会被删除。")) return;
-    await repo.deleteSession(sessionId);
-    setSelectedId(undefined);
-    await refresh();
-  }
-
-  async function clearRaw(sessionId: string) {
-    await repo.removeRawSnapshots(sessionId);
-    await refresh();
-  }
-
-  async function clearAll() {
-    if (!window.confirm("清除 Tree MVP 的所有本地数据？")) return;
-    await repo.clearAll();
-    setSelectedId(undefined);
+  async function repairSelectedSession(session: LiteratureSession) {
+    await repo.repairSession(session.id);
     await refresh();
   }
 
@@ -71,9 +79,9 @@ function App() {
   }
 
   async function jumpToNode(node: ReadingTrailNode) {
-    const ref = node.sourceRefs[0];
+    const ref = bestSourceRef(node.sourceRefs);
     if (!ref) return;
-    await jumpToRef(ref, sourceQuoteForNode(node));
+    await jumpToRef(ref, fallbackQuoteForNode(node));
   }
 
   async function jumpToRef(ref: NodeSourceRef, quote?: string) {
@@ -81,77 +89,134 @@ function App() {
       type: "JUMP_TO_SOURCE",
       payload: {
         locator: ref.locator,
-        textQuote: quote?.slice(0, 120) || ref.rawSnapshot?.slice(0, 120) || ref.locator.textQuote,
-        textAnchor: ref.textAnchor
+        textQuote: jumpQuoteForSourceRef(ref, quote).slice(0, 120),
+        textAnchor: ref.textAnchor,
+        scrollBehavior: "if-needed"
       }
+    });
+  }
+
+  function toggleDimensionExpanded(dimension: ContentDimension) {
+    setExpandedDimensions((current) => {
+      const next = new Set(current);
+      if (next.has(dimension)) {
+        next.delete(dimension);
+      } else {
+        next.add(dimension);
+      }
+      return next;
     });
   }
 
   return (
     <main className="map-page">
-      <aside className="dimension-rail" aria-label="导图维度">
-        {(["全部", ...CONTENT_DIMENSIONS] as Array<ContentDimension | "全部">).map((dimension) => (
-          <button key={dimension} className={activeDimension === dimension ? "active" : ""} onClick={() => setActiveDimension(dimension)}>
-            {dimension}
-          </button>
-        ))}
+      <aside className="session-rail" aria-label="文献会话与维度">
+        <div className="brand-block">
+          <span>Tree MVP</span>
+          <strong>{selected?.title ?? "暂无会话"}</strong>
+        </div>
+        <select value={selected?.id ?? ""} onChange={(event) => setSelectedId(event.target.value)} aria-label="选择文献会话">
+          {sessions.map((session) => (
+            <option key={session.id} value={session.id}>
+              {session.title}
+            </option>
+          ))}
+        </select>
+        <nav className="dimension-nav">
+          {(["全部", ...CONTENT_DIMENSIONS] as Array<ContentDimension | "全部">).map((dimension) => {
+            const count = selected ? countTopLevelNodes(selected.nodes, dimension) : 0;
+            return (
+              <button
+                key={dimension}
+                className={activeDimension === dimension ? "active" : ""}
+                aria-pressed={activeDimension === dimension}
+                onClick={() => setActiveDimension(dimension)}
+              >
+                <span>{dimension}</span>
+                <strong>{count}</strong>
+              </button>
+            );
+          })}
+        </nav>
+        <section className="model-settings" aria-label="DeepSeek 模型设置">
+          <h2>模型抽取设置</h2>
+          <p>默认导入不调用 API；只有点「模型增强抽取」才会使用这里的 key。</p>
+          <label>
+            API Key
+            <input
+              type="password"
+              value={apiKeyDraft}
+              placeholder="sk-..."
+              onChange={(event) => setApiKeyDraft(event.target.value)}
+              onBlur={() => void saveModelSettings({ apiKey: apiKeyDraft })}
+            />
+          </label>
+          <label>
+            模型
+            <select value={modelSettings.model} onChange={(event) => void saveModelSettings({ model: event.target.value })}>
+              <option value="deepseek-v4-flash">deepseek-v4-flash</option>
+              <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+            </select>
+          </label>
+          <label>
+            max_tokens
+            <input
+              type="number"
+              min={256}
+              max={4000}
+              value={modelSettings.maxTokens}
+              onChange={(event) => void saveModelSettings({ maxTokens: Number(event.target.value) })}
+            />
+          </label>
+          <label className="checkbox-line">
+            <input
+              type="checkbox"
+              checked={modelSettings.disableThinking}
+              onChange={(event) => void saveModelSettings({ disableThinking: event.target.checked })}
+            />
+            禁用 thinking
+          </label>
+          {modelSettings.lastUsage && (
+            <p className="usage-line">
+              最近 usage：hit {modelSettings.lastUsage.promptCacheHitTokens ?? "-"} / miss {modelSettings.lastUsage.promptCacheMissTokens ?? "-"} / out{" "}
+              {modelSettings.lastUsage.completionTokens ?? "-"}
+            </p>
+          )}
+        </section>
       </aside>
 
-      <section className="canvas">
+      <section className="workspace">
         <header className="topbar">
           <div>
-            <h1>{selected?.title ?? "Tree MVP"}</h1>
-            <p>
-              {selected
-                ? `${selected.sources.length} 来源 · ${countVisibleMapNodes(selected.nodes, visibleDimensions)} 可见节点 · ${formatDate(selected.updatedAt)}`
-                : "暂无会话"}
-            </p>
+            <h1>{activeDimension === "全部" ? "阅读脉络" : `${activeDimension}脉络`}</h1>
+            <p>{selected ? `${selected.title} · ${selected.sources.length} 来源 · ${countVisibleMapPresentationNodes(selected.nodes, visibleDimensions, expandedDimensions)} 可见节点 · ${formatDate(selected.updatedAt)}` : "暂无会话"}</p>
           </div>
           <div className="controls">
-            <select value={selected?.id ?? ""} onChange={(event) => setSelectedId(event.target.value)} aria-label="选择文献会话">
-              {sessions.map((session) => (
-                <option key={session.id} value={session.id}>
-                  {session.title}
-                </option>
-              ))}
-            </select>
             {selected && (
               <>
-                <button onClick={() => toggleStar(selected)}>{selected.starred ? "★" : "☆"}</button>
-                <button onClick={() => exportMarkdown(selected)}>Markdown</button>
-                <button onClick={() => clearRaw(selected.id)}>清快照</button>
-                <button className="danger" onClick={() => deleteSession(selected.id)}>
-                  删除
+                <button
+                  aria-label={selected.starred ? "取消星标" : "设为星标"}
+                  title={selected.starred ? "取消星标" : "设为星标"}
+                  aria-pressed={selected.starred}
+                  onClick={() => toggleStar(selected)}
+                >
+                  {selected.starred ? "★" : "☆"}
                 </button>
+                <button onClick={() => repairSelectedSession(selected)}>修复结构</button>
+                <button onClick={() => exportMarkdown(selected)}>Markdown</button>
               </>
             )}
-            <button className="danger" onClick={clearAll}>
-              清空
-            </button>
           </div>
         </header>
 
         {selected ? (
-          <section className="mindmap-stage" aria-label="横向阅读脉络导图">
-            <div className="branch-column left">
-              {visibleDimensions
-                .filter((dimension) => DIMENSION_META[dimension].side === "left")
-                .map((dimension) => (
-                  <Branch key={dimension} dimension={dimension} session={selected} onJump={jumpToNode} />
-                ))}
-            </div>
-            <div className="root-node">
-              <span>Tree MVP</span>
-              <strong>{selected.title}</strong>
-            </div>
-            <div className="branch-column right">
-              {visibleDimensions
-                .filter((dimension) => DIMENSION_META[dimension].side === "right")
-                .map((dimension) => (
-                  <Branch key={dimension} dimension={dimension} session={selected} onJump={jumpToNode} />
-                ))}
-            </div>
-          </section>
+          <MindMapOverview
+            session={selected}
+            visibleDimensions={visibleDimensions}
+            expandedDimensions={expandedDimensions}
+            onToggleExpanded={toggleDimensionExpanded}
+            onJump={jumpToNode}
+          />
         ) : (
           <p className="empty">暂无会话</p>
         )}
@@ -160,59 +225,113 @@ function App() {
   );
 }
 
-function Branch({
+function MindMapOverview({
+  session,
+  visibleDimensions,
+  expandedDimensions,
+  onToggleExpanded,
+  onJump
+}: {
+  session: LiteratureSession;
+  visibleDimensions: ContentDimension[];
+  expandedDimensions: ReadonlySet<ContentDimension>;
+  onToggleExpanded: (dimension: ContentDimension) => void;
+  onJump: (node: ReadingTrailNode) => void;
+}) {
+  const visibleCount = countVisibleMapPresentationNodes(session.nodes, visibleDimensions, expandedDimensions);
+  return (
+    <section className="mind-map-overview" aria-label="阅读脉络思维导图">
+      <div className="map-center">
+        <strong>{session.title}</strong>
+        <span>{visibleCount} 个可见节点</span>
+      </div>
+      <div className="map-branch-grid">
+        {visibleDimensions.map((dimension) => (
+          <MapDimensionBranch
+            key={dimension}
+            dimension={dimension}
+            session={session}
+            expanded={expandedDimensions.has(dimension)}
+            onToggleExpanded={onToggleExpanded}
+            onJump={onJump}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MapDimensionBranch({
   dimension,
   session,
+  expanded,
+  onToggleExpanded,
   onJump
 }: {
   dimension: ContentDimension;
   session: LiteratureSession;
+  expanded: boolean;
+  onToggleExpanded: (dimension: ContentDimension) => void;
   onJump: (node: ReadingTrailNode) => void;
 }) {
-  const nodes = session.nodes.filter((node) => node.dimension === dimension && !node.deleted);
   const meta = DIMENSION_META[dimension];
+  const totalNodes = countTopLevelNodes(session.nodes, dimension);
+  const nodes = visibleMapTopLevelNodes(session.nodes, dimension, expanded);
+  const hiddenNodes = hiddenMapTopLevelNodeCount(session.nodes, dimension, expanded);
+  const listId = `map-dimension-${dimension}-nodes`;
   return (
-    <article className={`branch ${meta.side}`} style={{ "--branch-color": meta.color } as React.CSSProperties}>
-      <h2>{dimension}</h2>
-      <div className="node-stack">
+    <section className="map-dimension-branch" style={{ "--dimension-color": meta.color } as React.CSSProperties}>
+      <button className="map-branch-head" aria-expanded={expanded} aria-controls={listId} onClick={() => onToggleExpanded(dimension)}>
+        <span>{dimension}</span>
+        <strong>{totalNodes} 组</strong>
+      </button>
+      <div className="map-node-stack" id={listId}>
         {nodes.length === 0 && <span className="empty-pill">暂无</span>}
-        {nodes.map((node) => (
-          <div className="map-node-group" key={node.id}>
-            <button className="map-node" onClick={() => onJump(node)}>
-              {displayTextForNode(node)}
-            </button>
-            {visibleChildren(node).map((child) => (
-              <button className="leaf-node" key={child.id} onClick={() => onJump(child)}>
-                {displayTextForNode(child)}
+        {nodes.map((node) => {
+          const children = visibleMapChildNodes(node, expanded);
+          return (
+            <article className="map-node-card" key={node.id}>
+              <button className="map-node-title" onClick={() => onJump(node)}>
+                <strong>{displayTextForNode(node)}</strong>
+                <span>{node.intent} · {countActiveChildren(node)} 要点</span>
               </button>
-            ))}
-          </div>
-        ))}
+              {children.length > 0 && (
+                <div className="map-child-stack">
+                  {children.map((child) => (
+                    <button className="map-child-node" key={child.id} onClick={() => onJump(child)}>
+                      {displayTextForNode(child)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </article>
+          );
+        })}
+        {hiddenNodes > 0 && (
+          <button className="more-node" aria-expanded={expanded} aria-controls={listId} onClick={() => onToggleExpanded(dimension)}>
+            展开余下 {hiddenNodes} 组
+          </button>
+        )}
       </div>
-    </article>
+    </section>
   );
 }
 
-function sourceQuoteForNode(node: ReadingTrailNode): string {
-  const sourceQuote = node.sourceRefs[0]?.rawSnapshot?.replace(/\s+/g, " ").trim();
-  if (sourceQuote && sourceQuote.length <= 180) return sourceQuote;
+function fallbackQuoteForNode(node: ReadingTrailNode): string {
   return (node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
 }
 
 function displayTextForNode(node: ReadingTrailNode): string {
-  const text = (node.type === "question" ? node.title || node.refinedText : node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
+  const text = (node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
   return text.length > 48 ? `${text.slice(0, 47)}…` : text;
 }
 
-function visibleChildren(node: ReadingTrailNode): ReadingTrailNode[] {
-  return node.children.filter((child) => !child.deleted).slice(0, MAX_CHILDREN_PER_NODE);
+function countTopLevelNodes(nodes: ReadingTrailNode[], dimension: ContentDimension | "全部"): number {
+  return nodes.filter((node) => !node.deleted && (dimension === "全部" || node.dimension === dimension)).length;
 }
 
-function countVisibleMapNodes(nodes: ReadingTrailNode[], dimensions: ContentDimension[]): number {
-  const dimensionSet = new Set(dimensions);
-  return nodes
-    .filter((node) => !node.deleted && dimensionSet.has(node.dimension))
-    .reduce((count, node) => count + 1 + visibleChildren(node).length, 0);
+function countActiveChildren(node: ReadingTrailNode): number {
+  return node.children.filter((child) => !child.deleted && child.dimension === node.dimension).length;
 }
 
 function formatDate(value: string): string {

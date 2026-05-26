@@ -1,9 +1,11 @@
-import { extractDeepSeekTurns, getDeepSeekConversationId, jumpToLocator } from "../deepseek/adapter";
-import { CONTENT_DIMENSIONS, type DisplayMode, type LiteratureSession, type MapViewMode, type ReadingTrailNode } from "../domain/types";
+import { extractDeepSeekTurns, getDeepSeekConversationId, jumpToLocator, sourceMatchesCurrentConversation, type SourceJumpScrollBehavior } from "../deepseek/adapter";
+import { loadDeepSeekHistory, locatorNeedsHistorySeek, seekDeepSeekLocator } from "../deepseek/historyLoader";
+import { CONTENT_DIMENSIONS, type LiteratureSession, type ReadingTrailNode } from "../domain/types";
 import { applyModelMapResponse } from "../domain/modelApplier";
+import { stableHash } from "../domain/hash";
 import { createEmptySession, createSource, generateReadingTrailMap } from "../domain/mapGenerator";
+import { bindSourceToSession, jumpQuoteForSourceRef, rankSourceRefs } from "../domain/sourceBinding";
 import { exportSessionMarkdown } from "../export/markdown";
-import { exportSessionPng } from "../export/png";
 import type { ModelMapResponse } from "../model/contracts";
 import { createDefaultRepository } from "../storage/repository";
 
@@ -19,14 +21,14 @@ interface ContentState {
   noticeAccepted: boolean;
   listening: boolean;
   selectedDimension: string;
-  displayMode: DisplayMode;
-  viewMode: MapViewMode;
   lastMessage: string;
   importing: boolean;
   panelLeft?: number;
   panelTop?: number;
   panelWidth?: number;
   panelHeight?: number;
+  lastImportFingerprint?: string;
+  lastModelFingerprint?: string;
 }
 
 const state: ContentState = {
@@ -36,21 +38,25 @@ const state: ContentState = {
   noticeAccepted: false,
   listening: false,
   selectedDimension: "全部",
-  displayMode: "refined",
-  viewMode: "map",
   lastMessage: "未绑定",
   importing: false
 };
 
 void bootstrap();
 
-chrome.runtime.onMessage.addListener((message: { type?: string; payload?: { selector?: string; textQuote?: string; textAnchor?: ReadingTrailNode["sourceRefs"][number]["textAnchor"] } }, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: { type?: string; payload?: { selector?: string; textQuote?: string; textAnchor?: ReadingTrailNode["sourceRefs"][number]["textAnchor"]; scrollBehavior?: SourceJumpScrollBehavior; messageIndex?: number } }, _sender, sendResponse) => {
   if (message?.type !== "TREE_MVP_JUMP_TO_LOCATOR") return false;
-  const ok = jumpToLocator(message.payload?.selector, message.payload?.textQuote, message.payload?.textAnchor);
-  state.lastMessage = ok ? "已回跳到来源消息" : "未找到来源位置";
-  render();
-  sendResponse({ ok });
-  return false;
+  void jumpToIncomingLocator(message.payload)
+    .then((ok) => {
+      setStatusMessage(ok ? "已回跳到来源消息" : "未找到来源位置，可尝试先深度导入历史");
+      sendResponse({ ok });
+    })
+    .catch((error: unknown) => {
+      const detail = error instanceof Error ? error.message : "unknown jump error";
+      setStatusMessage(`回跳失败：${detail}`);
+      sendResponse({ ok: false, error: detail });
+    });
+  return true;
 });
 
 async function bootstrap(): Promise<void> {
@@ -58,12 +64,36 @@ async function bootstrap(): Promise<void> {
   state.sessions = await repo.listSessions();
   state.activeSessionId = inferActiveSession(state.sessions);
   state.listening = Boolean(state.activeSessionId);
+  if (state.activeSessionId) state.lastMessage = "已恢复已导入来源";
   render();
+  if (!state.activeSessionId) {
+    scheduleSessionRecovery();
+  }
   window.setInterval(() => {
     if (state.listening && state.activeSessionId) {
-      void importCurrentPage(false);
+      void importCurrentPage(false, { model: false });
     }
   }, 8000);
+}
+
+function scheduleSessionRecovery(attempt = 1): void {
+  if (attempt > 10 || state.activeSessionId) return;
+  window.setTimeout(() => {
+    void recoverActiveSession(attempt);
+  }, attempt * 500);
+}
+
+async function recoverActiveSession(attempt: number): Promise<void> {
+  state.sessions = await repo.listSessions();
+  const recoveredId = inferActiveSession(state.sessions);
+  if (recoveredId) {
+    state.activeSessionId = recoveredId;
+    state.listening = true;
+    state.lastMessage = "已恢复已导入来源";
+    render();
+    return;
+  }
+  scheduleSessionRecovery(attempt + 1);
 }
 
 function render(): void {
@@ -105,7 +135,7 @@ function drawerTemplate(): string {
       <header class="drawer-head" data-drag-handle>
         <div>
           <strong>Tree MVP</strong>
-          <span>${escapeHtml(state.lastMessage)}</span>
+          <span data-status-line>${escapeHtml(state.lastMessage)}</span>
         </div>
         <button data-action="toggle-drawer" class="icon-btn" title="关闭">×</button>
       </header>
@@ -133,10 +163,12 @@ function boundTemplate(session: LiteratureSession): string {
   return `
     <section class="toolbar">
       <button data-action="import-current" class="primary">导入当前页</button>
+      <button data-action="deep-import-current" title="自动向上加载 DeepSeek 历史并导入">深度导入历史</button>
+      <button data-action="model-import-current" title="仅点击时调用 DeepSeek API 增强抽取">模型增强抽取</button>
       <button data-action="open-options">打开导图</button>
+      <button data-action="repair-session">修复结构</button>
       <button data-action="toggle-listening">${state.listening ? "暂停" : "继续监听"}</button>
       <button data-action="export-md">导出 Markdown</button>
-      <button data-action="export-png">导出 PNG</button>
     </section>
     <section class="session-line">
       <button data-action="toggle-session-star" title="星标文献">${session.starred ? "★" : "☆"}</button>
@@ -174,54 +206,11 @@ function compactPreviewTemplate(session: LiteratureSession): string {
 }
 
 function compactNodeTemplate(node: ReadingTrailNode): string {
-  const text = state.displayMode === "raw" ? node.rawText : node.refinedText || node.title;
+  const text = node.refinedText || node.title || node.rawText;
   return `
     <button class="preview-node" data-action="node-jump" data-node-id="${node.id}" title="回跳来源">
       <span>${escapeHtml(node.dimension)} · ${escapeHtml(node.intent)}</span>
       <strong>${escapeHtml(text)}</strong>
-    </button>
-  `;
-}
-
-function treeTemplate(session: LiteratureSession): string {
-  return `
-    <section class="tree">
-      ${CONTENT_DIMENSIONS.map((dimension) => dimensionTemplate(session, dimension)).join("")}
-      ${deletedTemplate(session)}
-    </section>
-  `;
-}
-
-function mindMapTemplate(session: LiteratureSession): string {
-  return `
-    <section class="mindmap" aria-label="阅读脉络导图">
-      <div class="map-root">${escapeHtml(session.title)}</div>
-      <div class="map-branches">
-        ${CONTENT_DIMENSIONS.map((dimension) => mapBranchTemplate(session, dimension)).join("")}
-      </div>
-    </section>
-  `;
-}
-
-function mapBranchTemplate(session: LiteratureSession, dimension: string): string {
-  const nodes = session.nodes.filter((node) => node.dimension === dimension && !node.deleted);
-  const dimSelected = state.selectedDimension === "全部" || state.selectedDimension === dimension;
-  return `
-    <article class="map-branch ${dimSelected ? "" : "muted"}">
-      <h3>${escapeHtml(dimension)}<span>${nodes.length}</span></h3>
-      <div class="map-nodes">
-        ${nodes.length === 0 ? "<p class='empty'>暂无节点</p>" : nodes.map(mapNodeTemplate).join("")}
-      </div>
-    </article>
-  `;
-}
-
-function mapNodeTemplate(node: ReadingTrailNode): string {
-  const text = state.displayMode === "raw" ? node.rawText : node.refinedText || node.title;
-  return `
-    <button class="map-node ${node.needsMergeConfirmation ? "needs-confirm" : ""}" data-action="node-jump" data-node-id="${node.id}" title="回跳到来源消息">
-      <strong>${escapeHtml(text)}</strong>
-      <span>${escapeHtml(node.intent)} · ${node.children.filter((child) => !child.deleted).length} 要点</span>
     </button>
   `;
 }
@@ -235,54 +224,6 @@ function historyMiniTemplate(): string {
         .slice(0, 3)
         .map((session) => `<button data-session-id="${session.id}">${escapeHtml(session.title)} <span>${session.nodes.length} 节点</span></button>`)
         .join("")}
-    </div>
-  `;
-}
-
-function dimensionTemplate(session: LiteratureSession, dimension: string): string {
-  const nodes = session.nodes.filter((node) => node.dimension === dimension && !node.deleted);
-  const dimSelected = state.selectedDimension === "全部" || state.selectedDimension === dimension;
-  return `
-    <div class="dimension ${dimSelected ? "" : "muted"}">
-      <h3>${dimension}<span>${nodes.length}</span></h3>
-      ${nodes.length === 0 ? "<p class='empty'>暂无节点</p>" : nodes.map((node) => nodeTemplate(node, session.displayMode)).join("")}
-    </div>
-  `;
-}
-
-function nodeTemplate(node: ReadingTrailNode, displayMode: DisplayMode): string {
-  const text = displayMode === "raw" ? node.rawText : node.refinedText || node.title;
-  return `
-    <article class="node ${node.needsMergeConfirmation ? "needs-confirm" : ""}" data-node-id="${node.id}">
-      <div class="node-main">
-        <button data-action="node-star" data-node-id="${node.id}" title="星标">${node.starred ? "★" : "☆"}</button>
-        <button data-action="node-jump" data-node-id="${node.id}" title="回跳">↩</button>
-        <div>
-          <strong>${escapeHtml(text)}</strong>
-          <p><span>${escapeHtml(node.dimension)}</span><span>${escapeHtml(node.intent)}</span><span>${escapeHtml(node.state)}</span>${node.annotation ? `<span>批注</span>` : ""}</p>
-        </div>
-      </div>
-      <div class="node-actions">
-        <button data-action="node-edit" data-node-id="${node.id}">编辑</button>
-        <button data-action="node-note" data-node-id="${node.id}">批注</button>
-        ${
-          node.deleted
-            ? `<button data-action="node-recover" data-node-id="${node.id}">恢复</button>`
-            : `<button data-action="node-delete" data-node-id="${node.id}">删除</button>`
-        }
-      </div>
-      ${node.children.length ? `<div class="children">${node.children.filter((child) => !child.deleted).map((child) => nodeTemplate(child, displayMode)).join("")}</div>` : ""}
-    </article>
-  `;
-}
-
-function deletedTemplate(session: LiteratureSession): string {
-  const deletedNodes = flattenNodes(session.nodes).filter((node) => node.deleted);
-  if (deletedNodes.length === 0) return "";
-  return `
-    <div class="dimension deleted">
-      <h3>已删除<span>${deletedNodes.length}</span></h3>
-      ${deletedNodes.map((node) => nodeTemplate(node, session.displayMode)).join("")}
     </div>
   `;
 }
@@ -302,10 +243,7 @@ function bind(root: ShadowRoot): void {
   });
   root.querySelectorAll<HTMLElement>("[data-session-id]").forEach((element) => {
     element.addEventListener("click", () => {
-      state.activeSessionId = element.dataset.sessionId;
-      state.listening = true;
-      state.lastMessage = "已绑定历史文献";
-      render();
+      void bindHistorySessionToCurrentPage(element.dataset.sessionId);
     });
   });
   root.querySelector<HTMLInputElement>("[data-field='notice']")?.addEventListener("change", (event) => {
@@ -324,78 +262,154 @@ async function handleAction(action: string, target: HTMLElement): Promise<void> 
   } else if (action === "create-session") {
     await createAndBindSession();
   } else if (action === "import-current") {
-    await importCurrentPage(true);
+    await importCurrentPage(true, { model: false });
+  } else if (action === "deep-import-current") {
+    await importCurrentPage(true, { deep: true, model: false });
+  } else if (action === "model-import-current") {
+    await importCurrentPage(true, { model: true });
   } else if (action === "toggle-listening") {
     state.listening = !state.listening;
     state.lastMessage = state.listening ? "已继续监听" : "已暂停";
-  } else if (action === "toggle-display") {
-    await updateSession((session) => ({ ...session, displayMode: session.displayMode === "refined" ? "raw" : "refined" }));
-  } else if (action === "toggle-view") {
-    state.viewMode = state.viewMode === "map" ? "tree" : "map";
   } else if (action === "toggle-session-star") {
     await updateSession((session) => ({ ...session, starred: !session.starred }));
+  } else if (action === "repair-session") {
+    await repairActiveSession();
   } else if (action === "export-md") {
     downloadText(`${getActiveSession()?.title ?? "tree"}.md`, exportSessionMarkdown(getActiveSessionOrThrow()));
-  } else if (action === "export-png") {
-    await downloadPng(getActiveSessionOrThrow());
   } else if (action === "open-options") {
     chrome.runtime.sendMessage({ type: "OPEN_OPTIONS", payload: { sessionId: state.activeSessionId } });
   } else if (action.startsWith("node-")) {
-    await handleNodeAction(action, target.dataset.nodeId ?? "");
+    const shouldRender = await handleNodeAction(action, target.dataset.nodeId ?? "");
+    if (!shouldRender) return;
   }
+  render();
+}
+
+async function repairActiveSession(): Promise<void> {
+  if (!state.activeSessionId) return;
+  const result = await repo.repairSession(state.activeSessionId);
+  state.sessions = await repo.listSessions();
+  state.lastMessage = result?.report.changed
+    ? `已修复：提升 ${result.report.promotedCrossDimensionChildren} 个跨维度节点，缩短 ${result.report.shortenedTitles} 个标题`
+    : "结构无需修复";
+}
+
+async function bindHistorySessionToCurrentPage(sessionId?: string): Promise<void> {
+  if (!sessionId) return;
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (!session) return;
+  const source = currentSourceForSession(session, getDeepSeekConversationId());
+  await repo.upsertSession(bindSourceToSession(session, source, sourceMatchesCurrentConversation));
+  state.sessions = await repo.listSessions();
+  state.activeSessionId = sessionId;
+  state.listening = true;
+  state.lastMessage = "已绑定当前页";
   render();
 }
 
 async function createAndBindSession(): Promise<void> {
   const session = createEmptySession(state.titleDraft);
   state.activeSessionId = session.id;
-  state.displayMode = session.displayMode;
   state.listening = true;
   state.lastMessage = "已创建文献会话";
   await repo.upsertSession(session);
   state.sessions = await repo.listSessions();
-  await importCurrentPage(true);
+  await importCurrentPage(true, { model: false });
 }
 
-async function importCurrentPage(showMessage: boolean): Promise<void> {
+async function importCurrentPage(showMessage: boolean, options: { deep?: boolean; model?: boolean } = {}): Promise<void> {
   if (state.importing) return;
   const session = getActiveSession();
   if (!session) return;
   state.importing = true;
   if (showMessage) {
-    state.lastMessage = "模型抽取中...";
+    state.lastMessage = options.deep ? "深度导入中：正在向上加载历史..." : options.model ? "模型增强抽取中..." : "本地导入中...";
     render();
   }
   try {
     const conversationId = getDeepSeekConversationId();
-    const source =
-      session.sources.find((item) => item.conversationId === conversationId) ??
-      createSource("current-page", document.title || "DeepSeek 当前页", window.location.href, conversationId);
-    const turns = extractDeepSeekTurns(document, window.location.href);
-    const result = generateReadingTrailMap({ ...session, sources: upsertSource(session.sources, source) }, source, turns);
-    const modelResponse = await requestModelMap(session.title, turns);
+    const source = currentSourceForSession(session, conversationId);
+    const turns = options.deep
+      ? (
+          await loadDeepSeekHistory(document, window.location.href, {
+            onProgress(progress) {
+              setStatusMessage(`深度导入中：第 ${progress.round} 轮，已发现 ${progress.turnCount} 条消息`);
+            }
+          })
+        ).turns
+      : extractDeepSeekTurns(document, window.location.href);
+    const fingerprint = conversationFingerprint(session.id, turns);
+    if (!showMessage && !options.deep && !options.model && state.lastImportFingerprint === fingerprint) {
+      return;
+    }
+    const result = generateReadingTrailMap(session, source, turns);
+    const shouldRequestModel = Boolean(options.model && state.lastModelFingerprint !== fingerprint);
+    const modelResponse = shouldRequestModel
+      ? await requestModelMap(session.title, turns)
+      : {
+          nodes: [],
+          usedModel: false,
+          error: options.model && state.lastModelFingerprint === fingerprint ? "内容未变化，已跳过重复模型请求" : undefined
+        };
     const nodes = modelResponse.usedModel ? applyModelMapResponse(result.nodes, modelResponse, source, turns) : result.nodes;
     const nextSession = {
       ...session,
       title: shouldAdoptCurrentTitle(session, turns.length) ? cleanDeepSeekTitle(document.title) : session.title,
-      sources: upsertSource(session.sources, source),
+      sources: bindSourceToSession(session, source, sourceMatchesCurrentConversation).sources,
       nodes,
       updatedAt: new Date().toISOString()
     };
     await repo.upsertSession(nextSession);
     state.sessions = await repo.listSessions();
-    state.lastMessage = showMessage ? importStatusMessage(modelResponse, turns.length, result.addedNodeIds.length) : state.lastMessage;
+    state.lastImportFingerprint = fingerprint;
+    if (modelResponse.usedModel) state.lastModelFingerprint = fingerprint;
+    state.lastMessage = showMessage
+      ? importStatusMessage(modelResponse, turns.length, result.addedNodeIds.length, result.mergedNodeIds.length, options.deep, options.model)
+      : state.lastMessage;
   } finally {
     state.importing = false;
   }
 }
 
-function importStatusMessage(modelResponse: Awaited<ReturnType<typeof requestModelMap>>, turnCount: number, addedNodeCount: number): string {
+function currentSourceForSession(session: LiteratureSession, conversationId: string): LiteratureSession["sources"][number] {
+  const existing = session.sources.find((item) => sourceMatchesCurrentConversation(item));
+  if (!existing) return createSource("current-page", document.title || "DeepSeek 当前页", window.location.href, conversationId);
+  return {
+    ...existing,
+    kind: "current-page",
+    title: document.title || existing.title,
+    url: window.location.href,
+    conversationId,
+    status: "active",
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function importStatusMessage(
+  modelResponse: Awaited<ReturnType<typeof requestModelMap>>,
+  turnCount: number,
+  addedNodeCount: number,
+  refreshedNodeCount: number,
+  deep = false,
+  modelRequested = false
+): string {
+  const prefix = deep ? "深度导入完成" : "本地规则已生成";
   if (modelResponse.usedModel) {
-    return `模型已抽取：${turnCount} 条消息，更新 ${modelResponse.nodes.length} 个模型节点`;
+    return `${deep ? "深度导入完成，" : ""}模型已抽取：${turnCount} 条消息，更新 ${modelResponse.nodes.length} 个模型节点${usageSuffix(modelResponse.usage)}`;
   }
   const suffix = modelResponse.error ? `（${modelResponse.error}）` : "";
-  return `本地规则已生成：${turnCount} 条消息，新增 ${addedNodeCount} 个节点${suffix}`;
+  if (modelRequested) return `本地规则已生成：${turnCount} 条消息，新增 ${addedNodeCount} 个节点，刷新 ${refreshedNodeCount} 个来源；模型未使用${suffix}`;
+  return `${prefix}：${turnCount} 条消息，新增 ${addedNodeCount} 个节点，刷新 ${refreshedNodeCount} 个来源${suffix}`;
+}
+
+function usageSuffix(usage: Awaited<ReturnType<typeof requestModelMap>>["usage"]): string {
+  if (!usage) return "";
+  const parts = [
+    usage.promptCacheHitTokens !== undefined ? `缓存命中 ${usage.promptCacheHitTokens}` : undefined,
+    usage.promptCacheMissTokens !== undefined ? `缓存未命中 ${usage.promptCacheMissTokens}` : undefined,
+    usage.completionTokens !== undefined ? `输出 ${usage.completionTokens}` : undefined
+  ].filter(Boolean);
+  return parts.length > 0 ? `（${parts.join("，")} tokens）` : "";
 }
 
 function shouldAdoptCurrentTitle(session: LiteratureSession, turnCount: number): boolean {
@@ -412,53 +426,71 @@ async function requestModelMap(sessionTitle: string, turns: ReturnType<typeof ex
       type: "GENERATE_MAP_WITH_MODEL",
       payload: { sessionTitle, turns }
     });
-  } catch {
-    return { nodes: [], usedModel: false, error: "Model bridge unavailable" };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "unknown error";
+    return { nodes: [], usedModel: false, error: `Model bridge unavailable: ${detail}` };
   }
 }
 
-async function handleNodeAction(action: string, nodeId: string): Promise<void> {
+function conversationFingerprint(sessionId: string, turns: ReturnType<typeof extractDeepSeekTurns>): string {
+  return stableHash(`${sessionId}:${turns.map((turn) => `${turn.id}:${turn.role}:${turn.text}`).join("\n---\n")}`);
+}
+
+async function handleNodeAction(action: string, nodeId: string): Promise<boolean> {
   const session = getActiveSessionOrThrow();
   if (action === "node-jump") {
     const node = findNode(session.nodes, nodeId);
-    const ref = node?.sourceRefs[0];
-    const quote = node ? sourceQuoteForNode(node).slice(0, 140) : undefined;
-    state.lastMessage = jumpToLocator(ref?.locator.selector, quote || ref?.rawSnapshot?.slice(0, 100) || ref?.locator.textQuote, ref?.textAnchor)
-      ? "已回跳到来源消息"
-      : "未找到来源位置，可能需要先导入当前页";
-    return;
+    const refs = node ? rankSourceRefs(node.sourceRefs, locatorMatchesCurrentConversation) : [];
+    ensurePageLocatorsIndexed();
+    const ok = await jumpToAnyRef(refs, node);
+    setStatusMessage(ok ? "已回跳到来源消息" : "未找到来源位置，可能需要先导入当前页");
+    return false;
   }
-  if (action === "node-edit") {
-    const node = findNode(session.nodes, nodeId);
-    const value = window.prompt("编辑提炼标题", node?.refinedText ?? "");
-    if (value === null) return;
-    await mutateNode(nodeId, (node) => ({
-      ...node,
-      refinedText: value,
-      title: value,
-      userEditedFields: [...new Set([...node.userEditedFields, "refinedText", "title"])]
-    }));
-  } else if (action === "node-note") {
-    const node = findNode(session.nodes, nodeId);
-    const value = window.prompt("添加批注", node?.annotation ?? "");
-    if (value === null) return;
-    await mutateNode(nodeId, (node) => ({ ...node, annotation: value }));
-  } else if (action === "node-star") {
-    await mutateNode(nodeId, (node) => ({ ...node, starred: !node.starred }));
-  } else if (action === "node-delete") {
-    await mutateNode(nodeId, (node) => ({ ...node, deleted: true }));
-  } else if (action === "node-recover") {
-    await mutateNode(nodeId, (node) => ({ ...node, deleted: false }));
-  }
+  return true;
 }
 
-async function mutateNode(nodeId: string, mutator: (node: ReadingTrailNode) => ReadingTrailNode): Promise<void> {
-  await updateSession((session) => ({ ...session, nodes: session.nodes.map((node) => mutateNodeRecursive(node, nodeId, mutator)) }));
+async function jumpToAnyRef(refs: ReadingTrailNode["sourceRefs"][number][], node?: ReadingTrailNode): Promise<boolean> {
+  for (const ref of refs) {
+    if (await jumpToRef(ref, node)) return true;
+  }
+  return false;
 }
 
-function mutateNodeRecursive(node: ReadingTrailNode, nodeId: string, mutator: (node: ReadingTrailNode) => ReadingTrailNode): ReadingTrailNode {
-  if (node.id === nodeId) return { ...mutator(node), updatedAt: new Date().toISOString() };
-  return { ...node, children: node.children.map((child) => mutateNodeRecursive(child, nodeId, mutator)) };
+async function jumpToRef(ref: ReadingTrailNode["sourceRefs"][number], node?: ReadingTrailNode): Promise<boolean> {
+  const quote = jumpQuoteForSourceRef(ref, node ? fallbackQuoteForNode(node) : "").slice(0, 140);
+  return jumpToIncomingLocator({
+    selector: ref.locator.selector,
+    textQuote: quote,
+    textAnchor: ref.textAnchor,
+    scrollBehavior: "if-needed",
+    messageIndex: ref.locator.messageIndex
+  });
+}
+
+async function jumpToIncomingLocator(payload?: {
+  selector?: string;
+  textQuote?: string;
+  textAnchor?: ReadingTrailNode["sourceRefs"][number]["textAnchor"];
+  scrollBehavior?: SourceJumpScrollBehavior;
+  messageIndex?: number;
+}): Promise<boolean> {
+  ensurePageLocatorsIndexed();
+  const direct = jumpToLocator(payload?.selector, payload?.textQuote, payload?.textAnchor, payload?.scrollBehavior, payload?.messageIndex);
+  if (direct || !locatorNeedsHistorySeek({ selector: payload?.selector, messageIndex: payload?.messageIndex, textQuote: payload?.textQuote ?? "" }, payload?.textQuote, payload?.textAnchor)) {
+    return direct;
+  }
+  setStatusMessage("正在自动加载历史以定位来源...");
+  const result = await seekDeepSeekLocator(document, {
+    tryJump: () => jumpToLocator(payload?.selector, payload?.textQuote, payload?.textAnchor, payload?.scrollBehavior ?? "if-needed", payload?.messageIndex),
+    onProgress(progress) {
+      setStatusMessage(`正在自动加载历史以定位来源：第 ${progress.round} 轮`);
+    }
+  });
+  return result.reason === "target-found";
+}
+
+function locatorMatchesCurrentConversation(locator: ReadingTrailNode["sourceRefs"][number]["locator"]): boolean {
+  return sourceMatchesCurrentConversation({ conversationId: locator.conversationId, url: locator.url });
 }
 
 async function updateSession(mutator: (session: LiteratureSession) => LiteratureSession): Promise<void> {
@@ -478,13 +510,16 @@ function getActiveSessionOrThrow(): LiteratureSession {
 }
 
 function inferActiveSession(sessions: LiteratureSession[]): string | undefined {
-  const currentConversationId = getDeepSeekConversationId();
-  return sessions.find((session) => session.sources.some((source) => source.conversationId === currentConversationId))?.id;
+  return sessions.find((session) => session.sources.some((source) => sourceMatchesCurrentConversation(source)))?.id;
 }
 
-function upsertSource(sources: LiteratureSession["sources"], source: LiteratureSession["sources"][number]) {
-  const exists = sources.some((item) => item.id === source.id || item.conversationId === source.conversationId);
-  return exists ? sources.map((item) => (item.id === source.id || item.conversationId === source.conversationId ? source : item)) : [...sources, source];
+function setStatusMessage(message: string): void {
+  state.lastMessage = message;
+  const host = document.getElementById(ROOT_ID);
+  const statusLine = host?.shadowRoot?.querySelector<HTMLElement>("[data-status-line]");
+  if (statusLine) {
+    statusLine.textContent = message;
+  }
 }
 
 function findNode(nodes: ReadingTrailNode[], nodeId: string): ReadingTrailNode | undefined {
@@ -508,19 +543,17 @@ function flattenNodes(nodes: ReadingTrailNode[]): ReadingTrailNode[] {
   return nodes.flatMap((node) => [node, ...flattenNodes(node.children)]);
 }
 
-function sourceQuoteForNode(node: ReadingTrailNode): string {
-  const sourceQuote = node.sourceRefs[0]?.rawSnapshot?.replace(/\s+/g, " ").trim();
-  if (sourceQuote && sourceQuote.length <= 180) return sourceQuote;
+function fallbackQuoteForNode(node: ReadingTrailNode): string {
   return (node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
+}
+
+function ensurePageLocatorsIndexed(): void {
+  extractDeepSeekTurns(document, window.location.href);
 }
 
 function downloadText(filename: string, content: string): void {
   const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
   downloadBlob(filename, blob);
-}
-
-async function downloadPng(session: LiteratureSession): Promise<void> {
-  downloadBlob(`${session.title}.png`, await exportSessionPng(session));
 }
 
 function downloadBlob(filename: string, blob: Blob): void {
@@ -603,17 +636,16 @@ function styles(): string {
       .drawer-head strong { display: block; font-size: 16px; }
       .drawer-head span, .session-line span, .empty { color: #6b7280; font-size: 12px; }
       .icon-btn { width: 32px; height: 32px; border: 0; background: rgba(226, 232, 240, .82); border-radius: 8px; cursor: pointer; }
-      .panel, .toolbar, .session-line, .filters, .tree { padding: 14px 16px; }
+      .panel, .toolbar, .session-line { padding: 14px 16px; }
       .panel h2 { font-size: 18px; margin: 0 0 14px; }
       .notice { display: flex; gap: 8px; align-items: flex-start; padding: 10px; background: #f0ede6; border-radius: 8px; margin-bottom: 12px; }
       .title-input { width: 100%; height: 38px; border: 1px solid #d6d0c4; border-radius: 8px; padding: 0 10px; background: #fff; margin-bottom: 10px; }
       button { border: 1px solid #d6d0c4; background: #fff; color: #1f2937; border-radius: 8px; min-height: 32px; padding: 5px 10px; cursor: pointer; }
       button:disabled { opacity: .5; cursor: not-allowed; }
       .primary { background: #0f766e; color: #fff; border-color: #0f766e; }
-      .toolbar, .filters { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
+      .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
       .session-line { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; border-top: 1px solid rgba(226, 232, 240, .76); border-bottom: 1px solid rgba(226, 232, 240, .76); padding-top: 10px; padding-bottom: 10px; }
       .session-line span { grid-column: 2; }
-      .filters button.active { background: #ccfbf1; border-color: #14b8a6; color: #115e59; }
       .mini-dimensions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 16px 4px; }
       .mini-dimensions button { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-width: 0; background: rgba(248, 250, 252, .78); border-color: rgba(203, 213, 225, .82); }
       .mini-dimensions button.active, .preview-head button.active { background: #dcfce7; border-color: #22c55e; color: #166534; }
@@ -622,36 +654,10 @@ function styles(): string {
       .preview { padding: 10px 16px 16px; display: grid; gap: 8px; }
       .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .preview-node { width: 100%; display: grid; gap: 4px; text-align: left; background: rgba(255, 255, 255, .76); border-color: rgba(203, 213, 225, .78); }
-      .preview-node span { color: #0f766e; font-size: 11px; }
-      .preview-node strong { font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
-      .dimension { padding: 10px 0 12px; border-bottom: 1px solid #ece7dc; }
-      .dimension.muted { opacity: .36; }
-      .dimension.deleted { border: 1px dashed #d6d3d1; border-radius: 8px; padding: 10px; margin-top: 12px; background: #f8fafc; }
-      .dimension h3 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; font-size: 15px; }
-      .dimension h3 span { color: #6b7280; font-weight: 500; }
-      .node { background: #fff; border: 1px solid #e5e0d6; border-radius: 8px; padding: 10px; margin: 8px 0; }
-      .node.needs-confirm { border-color: #f59e0b; }
-      .node-main { display: grid; grid-template-columns: auto auto 1fr; gap: 6px; align-items: start; }
-      .node-main button { width: 28px; min-height: 28px; padding: 0; }
-      .node-main strong { display: block; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
-      .node-main p { display: flex; gap: 5px; flex-wrap: wrap; margin: 6px 0 0; }
-      .node-main p span { padding: 2px 6px; border-radius: 7px; background: #eef2f7; color: #475569; font-size: 11px; }
-      .node-actions { margin-top: 8px; display: flex; gap: 6px; justify-content: flex-end; }
-      .node-actions button { min-height: 26px; font-size: 12px; }
-      .children { margin-left: 18px; border-left: 2px solid #e0f2f1; padding-left: 10px; }
+      .preview-node span { color: #0f766e; font-size: 12px; }
+      .preview-node strong { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
       .history-mini { margin-top: 18px; display: grid; gap: 8px; }
       .history-mini button { text-align: left; display: flex; justify-content: space-between; gap: 8px; }
-      .mindmap { padding: 16px; min-height: calc(100vh - 190px); background: radial-gradient(circle at 50% 12%, rgba(20, 184, 166, .08), transparent 30%); }
-      .map-root { margin: 0 auto 18px; width: fit-content; max-width: 100%; border: 1px solid #0f766e; background: #ccfbf1; color: #134e4a; border-radius: 8px; padding: 10px 12px; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
-      .map-branches { display: grid; grid-template-columns: 1fr; gap: 10px; position: relative; }
-      .map-branch { position: relative; border: 1px solid #e5e0d6; background: #fff; border-radius: 8px; padding: 10px; }
-      .map-branch::before { content: ""; position: absolute; left: 50%; top: -11px; width: 1px; height: 10px; background: #99f6e4; }
-      .map-branch.muted { opacity: .38; }
-      .map-branch h3 { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: 14px; color: #0f766e; }
-      .map-nodes { display: grid; gap: 8px; }
-      .map-node { display: grid; gap: 4px; width: 100%; text-align: left; border-color: #dbeafe; background: #f8fafc; }
-      .map-node strong { font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
-      .map-node span { color: #64748b; font-size: 11px; }
     </style>
   `;
 }

@@ -5,6 +5,21 @@ export interface ModelMapRequest {
   turns: NormalizedTurn[];
 }
 
+export interface DeepSeekModelSettings {
+  apiKey?: string;
+  model: string;
+  maxTokens: number;
+  disableThinking: boolean;
+}
+
+export interface DeepSeekUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  promptCacheHitTokens?: number;
+  promptCacheMissTokens?: number;
+}
+
 export interface ModelKeyPoint {
   text: string;
   sourceQuote?: string;
@@ -23,6 +38,7 @@ export interface ModelMapResponse {
   nodes: ModelQuestionNode[];
   usedModel: boolean;
   error?: string;
+  usage?: DeepSeekUsage;
 }
 
 export interface GenerateMapMessage {

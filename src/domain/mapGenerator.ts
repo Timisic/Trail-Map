@@ -1,6 +1,7 @@
 import { classifyDimension, classifyIntent } from "./classifier";
 import { makeId, normalizeForHash, stableHash } from "./hash";
 import { extractKeyPoints } from "./keyPoints";
+import { dedupeChildren, MAX_MODEL_KEYPOINTS_PER_NODE } from "./nodeDedupe";
 import { createTextAnchor } from "./textAnchor";
 import type { DeepSeekSource, LiteratureSession, MapGenerationResult, NormalizedTurn, ReadingTrailNode } from "./types";
 
@@ -22,17 +23,19 @@ export function generateReadingTrailMap(
 
     const answer = findNextAssistantTurn(normalizedTurns, index);
     const questionId = makeId("q", `${session.id}:${turn.source.messageHash}`);
-    const maybeExisting = existingById.get(questionId) ?? findSimilarQuestion(nextNodes, turn.text);
+    const matchingExisting = findMatchingQuestions(nextNodes, questionId, turn.text);
 
-    if (maybeExisting) {
-      mergeSourceRef(maybeExisting, source, turn);
-      if (answer) mergeAnswerChildren(maybeExisting, source, answer);
-      maybeExisting.updatedAt = new Date().toISOString();
-      mergedNodeIds.push(maybeExisting.id);
-      if (maybeExisting.id !== questionId) {
-        maybeExisting.needsMergeConfirmation = true;
-        maybeExisting.state = "需确认";
-        needsConfirmationNodeIds.push(maybeExisting.id);
+    if (matchingExisting.length > 0) {
+      for (const existing of matchingExisting) {
+        mergeSourceRef(existing, source, turn);
+        if (answer) mergeAnswerChildren(existing, source, answer);
+        existing.updatedAt = new Date().toISOString();
+        mergedNodeIds.push(existing.id);
+        if (existing.id !== questionId && !isSameQuestionText(existing.rawText, turn.text)) {
+          existing.needsMergeConfirmation = true;
+          existing.state = "需确认";
+          needsConfirmationNodeIds.push(existing.id);
+        }
       }
       continue;
     }
@@ -93,7 +96,7 @@ function createAnswerNodes(
   intent = classifyIntent(answer.text)
 ): ReadingTrailNode[] {
   const now = new Date().toISOString();
-  return extractKeyPoints(answer.markdown ?? answer.text).map((point, index) => {
+  const children: ReadingTrailNode[] = extractKeyPoints(answer.markdown ?? answer.text, MAX_MODEL_KEYPOINTS_PER_NODE).map((point, index) => {
     const textAnchor = createTextAnchor(answer.text, point);
     return {
       id: makeId("a", `${parentId}:${answer.source.messageHash}:${index}:${point}`),
@@ -115,16 +118,11 @@ function createAnswerNodes(
       updatedAt: now
     };
   });
+  return dedupeChildren(children);
 }
 
 function mergeAnswerChildren(question: ReadingTrailNode, source: DeepSeekSource, answer: NormalizedTurn): void {
-  const existing = new Set(question.children.map((child) => normalizeForHash(child.rawText)));
-  for (const child of createAnswerNodes(question.id, source, answer, question.dimension, question.intent)) {
-    const key = normalizeForHash(child.rawText);
-    if (existing.has(key)) continue;
-    question.children.push(child);
-    existing.add(key);
-  }
+  question.children = dedupeChildren([...question.children, ...createAnswerNodes(question.id, source, answer, question.dimension, question.intent)]);
   question.state = "已完成";
 }
 
@@ -137,13 +135,20 @@ function findNextAssistantTurn(turns: NormalizedTurn[], questionIndex: number): 
   return turns.slice(questionIndex + 1).find((turn) => turn.role === "assistant" && turn.text.trim());
 }
 
-function findSimilarQuestion(nodes: ReadingTrailNode[], text: string): ReadingTrailNode | undefined {
-  const normalized = normalizeForHash(text);
-  return nodes.find((node) => {
-    if (node.type !== "question") return false;
-    const other = normalizeForHash(node.rawText);
-    return other === normalized || similarity(other, normalized) > 0.68;
-  });
+function findMatchingQuestions(nodes: ReadingTrailNode[], questionId: string, text: string): ReadingTrailNode[] {
+  const exact = nodes.filter((node) => node.type === "question" && node.id === questionId);
+  const similar = nodes.filter((node) => node.type === "question" && node.id !== questionId && isSimilarQuestion(node.rawText, text));
+  return [...exact, ...similar];
+}
+
+function isSimilarQuestion(left: string, right: string): boolean {
+  const normalized = normalizeForHash(right);
+  const other = normalizeForHash(left);
+  return other === normalized || similarity(other, normalized) > 0.68;
+}
+
+function isSameQuestionText(left: string, right: string): boolean {
+  return normalizeForHash(left) === normalizeForHash(right);
 }
 
 function similarity(a: string, b: string): number {

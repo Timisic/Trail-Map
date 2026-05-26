@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createEmptySession, createSource, generateReadingTrailMap } from "../domain/mapGenerator";
 import { InMemoryStorageDriver, LiteratureRepository } from "./repository";
-import type { NormalizedTurn } from "../domain/types";
+import type { NormalizedTurn, ReadingTrailNode } from "../domain/types";
 
 describe("LiteratureRepository", () => {
   it("persists sessions and removes raw snapshots while preserving map structure", async () => {
@@ -27,5 +27,74 @@ describe("LiteratureRepository", () => {
 
     await repo.deleteSession(session.id);
     expect(await repo.listSessions()).toHaveLength(0);
+  });
+
+  it("repairs a stored legacy session in place", async () => {
+    const repo = new LiteratureRepository(new InMemoryStorageDriver());
+    const session = createEmptySession("Legacy");
+    const legacy: ReadingTrailNode = {
+      id: "overview",
+      type: "question",
+      dimension: "概述",
+      intent: "看懂",
+      state: "已完成",
+      title: "overview",
+      rawText: "overview",
+      refinedText: "overview",
+      sourceRefs: [],
+      children: [
+        {
+          id: "method-child",
+          type: "answer-key-point",
+          parentId: "overview",
+          dimension: "方法",
+          intent: "理清",
+          state: "已完成",
+          title: "method",
+          rawText: "method",
+          refinedText: "method",
+          sourceRefs: [],
+          children: [],
+          starred: false,
+          annotation: "",
+          deleted: false,
+          userEditedFields: [],
+          createdAt: "2026-05-26T00:00:00.000Z",
+          updatedAt: "2026-05-26T00:00:00.000Z"
+        }
+      ],
+      starred: false,
+      annotation: "",
+      deleted: false,
+      userEditedFields: [],
+      createdAt: "2026-05-26T00:00:00.000Z",
+      updatedAt: "2026-05-26T00:00:00.000Z"
+    };
+
+    await repo.upsertSession({ ...session, nodes: [legacy] });
+    const repaired = await repo.repairSession(session.id);
+    const stored = await repo.getSession(session.id);
+
+    expect(repaired?.report.promotedCrossDimensionChildren).toBe(1);
+    expect(stored?.nodes.map((node) => node.dimension)).toEqual(["方法", "概述"]);
+  });
+
+  it("keeps model settings in local storage with safe low-cost defaults", async () => {
+    const repo = new LiteratureRepository(new InMemoryStorageDriver());
+
+    expect(await repo.getModelSettings()).toMatchObject({
+      apiKey: "",
+      model: "deepseek-v4-flash",
+      maxTokens: 1600,
+      disableThinking: true
+    });
+
+    await repo.saveModelSettings({ apiKey: " sk-test ", model: "deepseek-v4-pro", maxTokens: 99999, disableThinking: false });
+    await repo.saveLastModelUsage({ promptCacheHitTokens: 8, promptCacheMissTokens: 2, completionTokens: 3 });
+    const stored = await repo.getModelSettings();
+
+    expect(stored.apiKey).toBe("sk-test");
+    expect(stored.maxTokens).toBe(4000);
+    expect(stored.lastUsage).toMatchObject({ promptCacheHitTokens: 8, promptCacheMissTokens: 2, completionTokens: 3 });
   });
 });

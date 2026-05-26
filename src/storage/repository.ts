@@ -1,6 +1,21 @@
 import type { LiteratureSession } from "../domain/types";
+import type { DeepSeekModelSettings, DeepSeekUsage } from "../model/contracts";
+import { repairSessionStructure, type SessionRepairReport } from "../domain/sessionRepair";
 
 const SESSIONS_KEY = "treeMvp.sessions.v1";
+const MODEL_SETTINGS_KEY = "treeMvp.modelSettings.v1";
+
+export interface StoredModelSettings extends DeepSeekModelSettings {
+  lastUsage?: DeepSeekUsage;
+  lastUsageAt?: string;
+}
+
+export const DEFAULT_MODEL_SETTINGS: StoredModelSettings = {
+  apiKey: "",
+  model: "deepseek-v4-flash",
+  maxTokens: 1600,
+  disableThinking: true
+};
 
 export interface StorageDriver {
   get<T>(key: string): Promise<T | undefined>;
@@ -94,6 +109,51 @@ export class LiteratureRepository {
     await this.upsertSession(cleaned);
     return cleaned;
   }
+
+  async repairSession(sessionId: string): Promise<{ session: LiteratureSession; report: SessionRepairReport } | undefined> {
+    const session = await this.getSession(sessionId);
+    if (!session) return undefined;
+    const repaired = repairSessionStructure(session);
+    if (repaired.report.changed) {
+      await this.upsertSession(repaired.session);
+    }
+    return repaired;
+  }
+
+  async getModelSettings(): Promise<StoredModelSettings> {
+    const stored = await this.driver.get<Partial<StoredModelSettings>>(MODEL_SETTINGS_KEY);
+    return normalizeModelSettings(stored);
+  }
+
+  async saveModelSettings(settings: Partial<StoredModelSettings>): Promise<StoredModelSettings> {
+    const next = normalizeModelSettings(settings);
+    await this.driver.set(MODEL_SETTINGS_KEY, next);
+    return next;
+  }
+
+  async saveLastModelUsage(usage: DeepSeekUsage): Promise<StoredModelSettings> {
+    const current = await this.getModelSettings();
+    const next = { ...current, lastUsage: usage, lastUsageAt: new Date().toISOString() };
+    await this.driver.set(MODEL_SETTINGS_KEY, next);
+    return next;
+  }
+}
+
+function normalizeModelSettings(settings?: Partial<StoredModelSettings>): StoredModelSettings {
+  return {
+    ...DEFAULT_MODEL_SETTINGS,
+    ...settings,
+    apiKey: typeof settings?.apiKey === "string" ? settings.apiKey.trim() : DEFAULT_MODEL_SETTINGS.apiKey,
+    model: typeof settings?.model === "string" && settings.model.trim() ? settings.model.trim() : DEFAULT_MODEL_SETTINGS.model,
+    maxTokens: clampInteger(settings?.maxTokens, 256, 4000, DEFAULT_MODEL_SETTINGS.maxTokens),
+    disableThinking: settings?.disableThinking ?? DEFAULT_MODEL_SETTINGS.disableThinking
+  };
+}
+
+function clampInteger(value: unknown, min: number, max: number, fallback: number): number {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(numeric)));
 }
 
 function stripSnapshots(node: LiteratureSession["nodes"][number]): LiteratureSession["nodes"][number] {

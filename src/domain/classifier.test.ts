@@ -7,6 +7,8 @@ describe("local classifier", () => {
     expect(classifyDimension("实验数据集和基线怎么设置")).toBe("实验");
     expect(classifyDimension("表格里的性能结果说明什么")).toBe("结果");
     expect(classifyDimension("这个结论可信吗，有什么局限")).toBe("讨论");
+    expect(classifyDimension("第8-9页翻译：讨论与方法")).toBe("讨论");
+    expect(classifyDimension("资源不平等为什么导致协调失败和公平分歧")).toBe("讨论");
     expect(classifyDimension("如何迁移到我的研究场景")).toBe("应用");
   });
 

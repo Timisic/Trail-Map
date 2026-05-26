@@ -1,6 +1,11 @@
 import { generateMapWithDeepSeek } from "../model/deepseekClient";
 import type { GenerateMapMessage } from "../model/contracts";
 import type { SourceLocator, TextAnchorSelector } from "../domain/types";
+import type { SourceJumpScrollBehavior } from "../deepseek/adapter";
+import { findExistingOptionsTab, optionsUrl, sameDeepSeekConversationTab } from "./tabRouting";
+import { createDefaultRepository } from "../storage/repository";
+
+const repo = createDefaultRepository();
 
 interface OpenOptionsMessage {
   type: "OPEN_OPTIONS";
@@ -9,7 +14,7 @@ interface OpenOptionsMessage {
 
 interface JumpToSourceMessage {
   type: "JUMP_TO_SOURCE";
-  payload: { locator: SourceLocator; textQuote?: string; textAnchor?: TextAnchorSelector };
+  payload: { locator: SourceLocator; textQuote?: string; textAnchor?: TextAnchorSelector; scrollBehavior?: SourceJumpScrollBehavior };
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -19,8 +24,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onMessage.addListener((message: GenerateMapMessage | OpenOptionsMessage | JumpToSourceMessage | { type?: string }, _sender, sendResponse) => {
   if (message?.type === "OPEN_OPTIONS") {
     const sessionId = (message as OpenOptionsMessage).payload?.sessionId;
-    const url = chrome.runtime.getURL(`options.html${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`);
-    void chrome.tabs.create({ url });
+    void openOrReuseOptions(sessionId);
     return false;
   }
   if (message?.type === "JUMP_TO_SOURCE") {
@@ -32,7 +36,7 @@ chrome.runtime.onMessage.addListener((message: GenerateMapMessage | OpenOptionsM
     return true;
   }
   if (isGenerateMapMessage(message)) {
-    void generateMapWithDeepSeek(message.payload)
+    void generateModelMap(message.payload)
       .then(sendResponse)
       .catch((error: unknown) => {
         sendResponse({ nodes: [], usedModel: false, error: error instanceof Error ? error.message : "Unknown model error" });
@@ -42,11 +46,33 @@ chrome.runtime.onMessage.addListener((message: GenerateMapMessage | OpenOptionsM
   return false;
 });
 
+async function openOrReuseOptions(sessionId?: string): Promise<void> {
+  const baseUrl = chrome.runtime.getURL("options.html");
+  const url = optionsUrl(baseUrl, sessionId);
+  const existing = findExistingOptionsTab(await chrome.tabs.query({}), baseUrl);
+  if (existing?.id) {
+    await chrome.tabs.update(existing.id, { active: true, url });
+    if (existing.windowId !== undefined) {
+      await chrome.windows.update(existing.windowId, { focused: true });
+    }
+    return;
+  }
+  await chrome.tabs.create({ url });
+}
+
+async function generateModelMap(payload: GenerateMapMessage["payload"]) {
+  const settings = await repo.getModelSettings();
+  const response = await generateMapWithDeepSeek(payload, settings);
+  if (response.usage) {
+    await repo.saveLastModelUsage(response.usage);
+  }
+  return response;
+}
+
 async function jumpToSource(payload: JumpToSourceMessage["payload"]): Promise<{ ok: boolean; tabId?: number; error?: string }> {
   const targetUrl = payload.locator.url;
   const tabs = await chrome.tabs.query({ url: ["https://chat.deepseek.com/*", "https://*.deepseek.com/*"] });
-  const targetPath = safePath(targetUrl);
-  const existing = tabs.find((tab) => tab.url === targetUrl || (tab.url && safePath(tab.url) === targetPath));
+  const existing = tabs.find((tab) => Boolean(tab.url && sameDeepSeekConversationTab(tab.url, targetUrl)));
   const tab = existing?.id
     ? await chrome.tabs.update(existing.id, { active: true })
     : await chrome.tabs.create({ url: targetUrl, active: true });
@@ -62,8 +88,10 @@ async function sendJumpMessage(tabId: number, payload: JumpToSourceMessage["payl
         type: "TREE_MVP_JUMP_TO_LOCATOR",
         payload: {
           selector: payload.locator.selector,
+          messageIndex: payload.locator.messageIndex,
           textQuote: payload.textQuote || payload.locator.textQuote,
-          textAnchor: payload.textAnchor
+          textAnchor: payload.textAnchor,
+          scrollBehavior: payload.scrollBehavior ?? "if-needed"
         }
       });
     } catch (error) {
@@ -72,15 +100,6 @@ async function sendJumpMessage(tabId: number, payload: JumpToSourceMessage["payl
     }
   }
   return { ok: false, error: "Content script unavailable" };
-}
-
-function safePath(value: string): string {
-  try {
-    const url = new URL(value);
-    return `${url.origin}${url.pathname}${url.search}`;
-  } catch {
-    return value;
-  }
 }
 
 function sleep(ms: number): Promise<void> {

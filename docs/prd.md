@@ -44,17 +44,17 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 20. As a user, I want the drawer to show a structured tree, so that I can read and manage nodes comfortably in limited space.
 21. As a user, I want a full-screen mind map view, so that I can visually inspect and export the whole structure.
 22. As a user, I want the full-screen view to keep the same six-category structure, so that the drawer and map do not contradict each other.
-23. As a user, I want to switch between raw and refined display modes, so that I can either preserve original wording or read cleaner summaries.
+23. As a user, I want concise node labels backed by original text references, so that the map stays readable and source-checkable.
 24. As a user, I want node details to retain both raw and refined text, so that I can verify model-generated wording against the original.
-25. As a user, I want to edit refined node titles, so that the map can match my own understanding.
+25. As a later user, I want to edit refined node titles, so that the map can match my own understanding.
 26. As a user, I want original text to stay read-only, so that source fidelity is preserved.
 27. As a user, I want my manual edits to override later model suggestions, so that the plugin does not undo my work.
 28. As a user, I want model suggestions to be additive or confirmable, so that re-analysis remains useful without being destructive.
-29. As a user, I want to star important nodes, so that I can quickly return to the most useful questions and answers.
-30. As a user, I want to annotate nodes, so that I can record my own judgment or follow-up ideas.
+29. As a later user, I want to star important nodes, so that I can quickly return to the most useful questions and answers.
+30. As a later user, I want to annotate nodes, so that I can record my own judgment or follow-up ideas.
 31. As a user, I want to star or add notes to an entire literature session, so that I can mark important papers.
-32. As a user, I want to delete a node from the map without deleting the original DeepSeek conversation, so that I can clean the map safely.
-33. As a user, I want deleted nodes to be recoverable, so that mistakes are reversible.
+32. As a later user, I want to delete a node from the map without deleting the original DeepSeek conversation, so that I can clean the map safely.
+33. As a later user, I want deleted nodes to be recoverable, so that mistakes are reversible.
 34. As a user, I want the plugin to preserve source links and message-level positioning, so that clicking a node can return me to the original conversation.
 35. As a user, I want node jump-back to work at message level, so that I can quickly find the original question or answer.
 36. As a user, I want paragraph-level highlighting when possible, so that the relevant answer fragment is easier to inspect.
@@ -76,16 +76,16 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 52. As a user, I want history sorted by updated time, so that recent work is easy to resume.
 53. As a user, I want local-first storage, so that the map and annotations remain available without depending on cloud sync.
 54. As a user, I want only node-referenced messages saved by default, so that the plugin does not store more of my conversation than needed.
-55. As a user, I want to clear all local data, so that I can remove plugin traces when needed.
-56. As a user, I want to delete a single literature session, so that I can remove one paper without resetting everything.
-57. As a user, I want to remove raw message snapshots while keeping the map, so that I can reduce privacy exposure while preserving structure.
+55. As a later user, I want to clear all local data, so that I can remove plugin traces when needed.
+56. As a later user, I want to delete a single literature session, so that I can remove one paper without resetting everything.
+57. As a later user, I want to remove raw message snapshots while keeping the map, so that I can reduce privacy exposure while preserving structure.
 58. As a developer, I want the first implementation to use mock outputs and local rules, so that the extension flow can be validated before model integration.
 59. As a normal user, I later want the default model service to work without API setup, so that I can use model-powered extraction immediately.
 60. As an advanced user, I later want to configure my own DeepSeek API Key or compatible endpoint, so that I can control model cost and data flow.
 61. As a developer, I want temporary backend debug logs after real model integration begins, so that extraction and classification quality can be diagnosed.
 62. As a user, I want Markdown export, so that I can reuse the map in notes, reports, or Obsidian.
-63. As a user, I want PNG export from the full-screen mind map, so that I can share or include the visual structure in a presentation.
-64. As a user, I want export options for raw or refined mode, so that the exported artifact matches my purpose.
+63. As a later user, I want PNG export from the full-screen mind map, so that I can share or include the visual structure in a presentation.
+64. As a later user, I want export options for raw or refined mode, so that the exported artifact matches my purpose.
 65. As a user, I want Markdown export to preserve a strict hierarchy, so that it can later support OPML or editable mindmap workflows.
 66. As a user, I want Chrome permissions limited to DeepSeek by default, so that the extension does not request broad website access.
 67. As a reviewer, I want the MVP scope to exclude ChatGPT and arbitrary websites, so that the first implementation can be tested deeply on one platform.
@@ -109,14 +109,14 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 - Keep map root organized by six fixed content dimensions: 概述, 方法, 实验, 结果, 讨论, 应用.
 - Store question intent/cognitive stage as a node label or filter dimension: 看懂, 理清, 评判, 会用. These correspond roughly to what it is, why/how it works, whether it is convincing, and how to use it.
 - Keep category customization out of scope. Users may move nodes between fixed categories but cannot create custom categories in MVP.
-- Display drawer content as a structured tree. Display full-screen content as a mind map using the same six-category hierarchy.
+- Display drawer content as a compact source-jump list. Display full-screen content as a six-category compact mind map; this is the primary MVP review surface.
 - Do not implement automatic topic clustering in MVP. Similarity handling is limited to duplicate/similar node merge workflows.
-- Use two text modes for nodes: raw and refined. The current display mode is global, while node details preserve both versions.
-- Generate refined text as an automatic suggestion. Users can accept, regenerate, or edit refined text per node. Keep original source text read-only.
-- Manual user edits override model output. Later model runs may fill missing fields or propose updates, but must not silently overwrite edited fields.
+- Preserve raw and refined text in data, but the current lean MVP UI uses one concise source-backed label per node instead of a raw/refined display switch.
+- Generate refined text as an automatic suggestion. Per-node accept/regenerate/edit controls are deferred until after source-jump reliability is proven. Keep original source text read-only.
+- Manual user edits remain a data-contract concern for future editing UI. Later model runs may fill missing fields or propose updates, but must not silently overwrite edited fields once editing is reintroduced.
 - Use only three core node states: 分析中, 已完成, 需确认.
-- Treat hidden/deleted, user-edited, starred, annotated, and error information as flags or metadata rather than extra primary states.
-- Soft-delete nodes by default. Deleted nodes are hidden from the active map and can be recovered.
+- Treat hidden/deleted, user-edited, starred, annotated, and error information as metadata retained for compatibility, not as required controls in the lean MVP map UI.
+- Soft-delete/recover controls are deferred; the lean MVP focuses on capture, concise map generation, source binding, jump-back, session star, and Markdown export.
 - Store source references on nodes so message-level jump-back can be attempted.
 - Promise message-level jump-back in MVP. Paragraph-level highlight is best-effort.
 - Support current-page import as the most reliable historical import path.
@@ -127,13 +127,13 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 - Preserve source references, original questions, timestamps, annotations, and star state during merges.
 - Use local-first storage for literature sessions, map nodes, source metadata, node-referenced message snapshots, annotations, stars, and soft-delete state.
 - Save only messages referenced by generated nodes by default, not entire conversation transcripts.
-- Provide three data-clearing operations: clear all local data, delete one literature session, and remove raw snapshots while preserving map structure.
+- Keep storage primitives for data-clearing operations, but remove them from the primary lean MVP map UI until privacy/settings screens are intentionally designed.
 - First implementation uses mock outputs and local rules for extraction, classification, refinement, and merge suggestions.
 - Real model integration is a second phase. In that phase, the default model path uses a backend model service, while advanced settings allow user-provided DeepSeek API Key or compatible endpoint.
 - During backend-model debug phase, backend may temporarily retain model request raw text for debugging. Formal release must define retention, access, and deletion rules.
 - Show privacy notice before first binding a DeepSeek conversation. It must explain page reading, local snapshots, and the future model-service transfer path once real model integration is enabled.
-- Export Markdown grouped by the six fixed dimensions, including question nodes, AI answer key points, star marks, annotations, source links, and question-intent/cognitive-stage labels. Markdown must remain a strict hierarchy suitable for later OPML/export conversion.
-- Export PNG from the full-screen mind map view, with raw/refined mode selection.
+- Export Markdown grouped by the six fixed dimensions, including question nodes, AI answer key points, source links, and question-intent/cognitive-stage labels. Markdown must remain a strict hierarchy suitable for later OPML/export conversion.
+- Defer PNG export and raw/refined export options until the compact map layout stabilizes.
 - Treat OPML export as a stretch goal. XMind export remains out of scope for MVP.
 - Preserve AI answer Markdown, especially headings, lists, and table text. MVP does not need advanced table visualization, but table-related content should be preserved as source-backed summary nodes.
 - During current-page import, attempt to load all currently loadable DeepSeek history. During real-time listening, do not force-scroll the user's active conversation.
@@ -153,8 +153,8 @@ MVP 的第一成功场景是：用户在 DeepSeek 围绕一篇文献实时对话
 - The provided short, long-history, and Markdown/table DeepSeek sharing links should be used as manual QA samples for parsing, long-conversation handling, and formatting behavior.
 - Current-page import should be tested for long conversations where earlier content must be loaded before extraction.
 - Markdown-heavy AI answers should be tested with headings, lists, code-like blocks, and table text to verify source preservation.
-- The export pipeline should be tested through generated Markdown text and PNG export trigger behavior.
-- UI tests should cover first-use binding, privacy prompt, drawer opening, state display, category highlight/filter, node detail editing, star, annotation, soft delete, and jump-back.
+- The lean export pipeline should be tested through generated Markdown text. PNG export tests move to the later visual-export phase.
+- UI tests should cover first-use binding, privacy prompt, drawer opening, state display, category highlight/filter, source-backed node rendering, and jump-back. Node detail editing, per-node star, annotation, soft delete, and recovery tests move to the later node-management phase.
 - Manual UI QA should check against the saved logged-in DeepSeek screenshot notes for mascot placement, drawer collision, composer avoidance, and message-level jump-back.
 - Permission validation should verify the extension manifest only requests DeepSeek host permissions by default.
 - Manual acceptance testing should run on a real DeepSeek conversation because the live site DOM and navigation behavior are a core dependency.

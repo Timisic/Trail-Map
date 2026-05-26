@@ -2,6 +2,8 @@ import { makeId, stableHash } from "../domain/hash";
 import { createTextAnchor, normalizeAnchorText } from "../domain/textAnchor";
 import type { ConversationRole, NormalizedTurn, TextAnchorSelector } from "../domain/types";
 
+export type SourceJumpScrollBehavior = "always" | "if-needed" | "never";
+
 interface RawMessageCandidate {
   element: HTMLElement;
   role: ConversationRole;
@@ -9,8 +11,8 @@ interface RawMessageCandidate {
 }
 
 export function getDeepSeekConversationId(locationLike: Location = window.location): string {
-  const path = `${locationLike.pathname}${locationLike.search}`;
-  return stableHash(path || document.title || "deepseek");
+  const routeKey = canonicalDeepSeekConversationPath(locationLike.pathname) ?? `${locationLike.pathname}${locationLike.search}`;
+  return stableHash(routeKey || document.title || "deepseek");
 }
 
 export function extractDeepSeekTurns(root: ParentNode = document, url = window.location.href): NormalizedTurn[] {
@@ -20,6 +22,7 @@ export function extractDeepSeekTurns(root: ParentNode = document, url = window.l
     const messageHash = makeId("msg", `${conversationId}:${index}:${candidate.text}`);
     const locatorSelector = `data-tree-mvp-message-id="${messageHash}"`;
     candidate.element.setAttribute("data-tree-mvp-message-id", messageHash);
+    candidate.element.setAttribute("data-tree-mvp-message-index", String(index));
     return {
       id: messageHash,
       role: candidate.role,
@@ -38,15 +41,34 @@ export function extractDeepSeekTurns(root: ParentNode = document, url = window.l
   });
 }
 
-export function jumpToLocator(selector?: string, textQuote?: string, textAnchor?: TextAnchorSelector): boolean {
+export function sourceMatchesCurrentConversation(
+  source: { conversationId: string; url?: string },
+  locationLike: Location = window.location
+): boolean {
+  const currentConversationId = getDeepSeekConversationId(locationLike);
+  if (source.conversationId === currentConversationId) return true;
+  const currentPath = canonicalDeepSeekConversationPath(locationLike.pathname);
+  if (!currentPath || !source.url) return false;
+  return canonicalDeepSeekConversationPathFromUrl(source.url) === currentPath;
+}
+
+export function jumpToLocator(
+  selector?: string,
+  textQuote?: string,
+  textAnchor?: TextAnchorSelector,
+  scrollBehavior: SourceJumpScrollBehavior = "if-needed",
+  messageIndex?: number
+): boolean {
   removePreviousHighlights();
   ensureHighlightStyles();
-  const target = findLocatorTarget(selector, textQuote);
+  const target = findLocatorTarget(selector, textQuote, messageIndex);
   if (!target) return false;
   const anchor = textAnchor ?? (textQuote ? { exact: textQuote } : undefined);
   const precise = anchor ? highlightTextAnchor(target, anchor) ?? highlightTextAnchor(document.body, anchor) : undefined;
   const scrollTarget = precise ?? target;
-  scrollTarget.scrollIntoView({ block: "center", behavior: "smooth" });
+  if (shouldScrollIntoView(scrollTarget.getBoundingClientRect(), viewportSize(), scrollBehavior)) {
+    scrollTarget.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
   scrollTarget.animate(
     [
       { backgroundColor: "rgba(20, 184, 166, 0.24)" },
@@ -57,20 +79,62 @@ export function jumpToLocator(selector?: string, textQuote?: string, textAnchor?
   return true;
 }
 
-function findLocatorTarget(selector?: string, textQuote?: string): HTMLElement | undefined {
+export function shouldScrollIntoView(
+  rect: Pick<DOMRect, "top" | "bottom">,
+  viewport: { width: number; height: number },
+  behavior: SourceJumpScrollBehavior
+): boolean {
+  if (behavior === "never") return false;
+  if (behavior === "always") return true;
+  const padding = Math.min(120, Math.max(48, viewport.height * 0.12));
+  return rect.top < padding || rect.bottom > viewport.height - padding;
+}
+
+export function candidateTextMatchesQuote(candidateText: string, quote: string): boolean {
+  const normalizedQuote = normalizeAnchorText(quote);
+  return candidateText.replace(/\s+/g, " ").includes(quote) || normalizeAnchorText(candidateText).includes(normalizedQuote);
+}
+
+function viewportSize(): { width: number; height: number } {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+function canonicalDeepSeekConversationPath(pathname: string): string | undefined {
+  const match = pathname.match(/\/(?:a\/)?chat\/s\/([^/?#]+)/i);
+  return match ? `/chat/s/${match[1]}` : undefined;
+}
+
+function canonicalDeepSeekConversationPathFromUrl(value: string): string | undefined {
+  try {
+    return canonicalDeepSeekConversationPath(new URL(value).pathname);
+  } catch {
+    return undefined;
+  }
+}
+
+function findLocatorTarget(selector?: string, textQuote?: string, messageIndex?: number): HTMLElement | undefined {
   const quote = textQuote?.replace(/\s+/g, " ").trim();
   if (selector) {
     const selected = document.querySelector<HTMLElement>(selector);
-    if (selected) return quote ? findSmallestTextMatch(selected, quote) ?? selected : selected;
+    const matched = selected && quote ? findSmallestTextMatch(selected, quote) : selected;
+    if (matched) return matched;
+  }
+  if (typeof messageIndex === "number") {
+    const selected = document.querySelector<HTMLElement>(`[data-tree-mvp-message-index="${messageIndex}"]`);
+    const indexedMatch = selected && quote ? findSmallestTextMatch(selected, quote) : selected;
+    if (indexedMatch) return indexedMatch;
+    const indexedMessages = [...document.querySelectorAll<HTMLElement>("[data-tree-mvp-message-index]")];
+    const nearby = indexedMessages[Math.min(Math.max(0, messageIndex), indexedMessages.length - 1)];
+    const nearbyMatch = nearby && quote ? findSmallestTextMatch(nearby, quote) : nearby;
+    if (nearbyMatch) return nearbyMatch;
   }
   if (!quote) return undefined;
   return findSmallestTextMatch(document, quote);
 }
 
 function findSmallestTextMatch(root: ParentNode, quote: string): HTMLElement | undefined {
-  const normalizedQuote = normalizeAnchorText(quote);
   return [...root.querySelectorAll<HTMLElement>("div, section, article, p, li, h1, h2, h3, h4")]
-    .filter((element) => visibleText(element).replace(/\s+/g, " ").includes(quote) || normalizeAnchorText(visibleText(element)).includes(normalizedQuote))
+    .filter((element) => candidateTextMatchesQuote(visibleText(element), quote))
     .sort((left, right) => visibleText(left).length - visibleText(right).length)[0];
 }
 
