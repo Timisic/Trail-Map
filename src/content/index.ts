@@ -1,11 +1,10 @@
 import { extractDeepSeekTurns, getDeepSeekConversationId, jumpToLocator, sourceMatchesCurrentConversation, type SourceJumpScrollBehavior } from "../deepseek/adapter";
 import { loadDeepSeekHistory } from "../deepseek/historyLoader";
-import { CONTENT_DIMENSIONS, type LiteratureSession, type NormalizedTurn, type ReadingTrailNode } from "../domain/types";
+import { type LiteratureSession, type NormalizedTurn, type ReadingTrailNode } from "../domain/types";
 import { applyModelMapResponse } from "../domain/modelApplier";
 import { stableHash } from "../domain/hash";
 import { createEmptySession, createSource, generateReadingTrailMap } from "../domain/mapGenerator";
 import { bindSourceToSession, jumpQuoteForSourceRef, rankSourceRefs } from "../domain/sourceBinding";
-import { exportSessionMarkdown } from "../export/markdown";
 import type { ModelMapResponse } from "../model/contracts";
 import { createDefaultRepository } from "../storage/repository";
 
@@ -20,7 +19,6 @@ interface ContentState {
   titleDraft: string;
   noticeAccepted: boolean;
   listening: boolean;
-  selectedDimension: string;
   lastMessage: string;
   importing: boolean;
   panelLeft?: number;
@@ -37,7 +35,6 @@ const state: ContentState = {
   titleDraft: "",
   noticeAccepted: false,
   listening: false,
-  selectedDimension: "全部",
   lastMessage: "未绑定",
   importing: false
 };
@@ -161,44 +158,32 @@ function onboardingTemplate(): string {
 
 function boundTemplate(session: LiteratureSession): string {
   return `
-    <section class="toolbar">
-      <button data-action="import-current" class="primary">导入当前页</button>
-      <button data-action="deep-import-current" title="自动向上加载 DeepSeek 历史并导入">深度导入历史</button>
-      <button data-action="model-import-current" title="仅点击时调用 DeepSeek API 分类问题并精简标题">AI 分类/精简</button>
-      <button data-action="open-options">打开导图</button>
-      <button data-action="repair-session">修复结构</button>
-      <button data-action="toggle-listening">${state.listening ? "暂停" : "继续监听"}</button>
-      <button data-action="export-md">导出 Markdown</button>
-    </section>
     <section class="session-line">
-      <button data-action="toggle-session-star" title="星标文献">${session.starred ? "★" : "☆"}</button>
+      <button data-action="toggle-session-star" class="star-btn" title="星标文献" aria-label="星标文献">${session.starred ? "★" : "☆"}</button>
       <strong>${escapeHtml(session.title)}</strong>
-        <span>${session.sources.length} 来源 · ${countNodes(session.nodes)} 节点</span>
+      <span>${countNodes(session.nodes)} 个原始提问</span>
     </section>
-    <section class="mini-dimensions">
-      ${CONTENT_DIMENSIONS.map((dimension) => {
-        const count = countDimensionNodes(session.nodes, dimension);
-        return `<button data-dimension="${dimension}" class="${state.selectedDimension === dimension ? "active" : ""}"><span>${dimension}</span><strong>${count}</strong></button>`;
-      }).join("")}
+    <section class="drawer-actions" aria-label="Reading Trail Map 操作">
+      <button data-action="import-current" class="primary">同步问题</button>
+      <button data-action="deep-import-current" title="自动向上加载 DeepSeek 历史并导入">深度导入</button>
+      <button data-action="model-import-current" title="仅发送用户原始问题给 DeepSeek 做分类/精简">AI 分类</button>
+      <button data-action="open-options">打开导图</button>
     </section>
     ${compactPreviewTemplate(session)}
   `;
 }
 
 function compactPreviewTemplate(session: LiteratureSession): string {
-  const visible = flattenNodes(session.nodes).filter(
-    (node) => !node.deleted && (state.selectedDimension === "全部" || node.dimension === state.selectedDimension)
-  );
-  const items = visible.slice(0, PREVIEW_NODE_LIMIT);
+  const items = questionNodes(session.nodes).slice(0, PREVIEW_NODE_LIMIT);
   return `
     <section class="preview">
       <div class="preview-head">
-        <strong>来源节点</strong>
-        <button data-dimension="全部" class="${state.selectedDimension === "全部" ? "active" : ""}">全部</button>
+        <strong>原始提问</strong>
+        <span>${countNodes(session.nodes)} 个</span>
       </div>
       ${
         items.length === 0
-          ? "<p class='empty'>导入当前页后，在 Reading Trail Map 页面查看横向导图。</p>"
+          ? "<p class='empty'>同步当前页后，这里只显示用户原始提问。</p>"
           : items.map((node) => compactNodeTemplate(node)).join("")
       }
     </section>
@@ -206,11 +191,9 @@ function compactPreviewTemplate(session: LiteratureSession): string {
 }
 
 function compactNodeTemplate(node: ReadingTrailNode): string {
-  const text = node.refinedText || node.title || node.rawText;
   return `
-    <button class="preview-node" data-action="node-jump" data-node-id="${node.id}" title="回跳来源">
-      <span>${escapeHtml(node.dimension)} · ${escapeHtml(node.intent)}</span>
-      <strong>${escapeHtml(text)}</strong>
+    <button class="preview-node" data-action="node-jump" data-node-id="${node.id}" title="回跳原始提问">
+      <strong>${escapeHtml(node.rawText)}</strong>
     </button>
   `;
 }
@@ -233,12 +216,6 @@ function bind(root: ShadowRoot): void {
     element.addEventListener("click", (event) => {
       const target = event.currentTarget as HTMLElement;
       void handleAction(target.dataset.action ?? "", target);
-    });
-  });
-  root.querySelectorAll<HTMLElement>("[data-dimension]").forEach((element) => {
-    element.addEventListener("click", () => {
-      state.selectedDimension = element.dataset.dimension ?? "全部";
-      render();
     });
   });
   root.querySelectorAll<HTMLElement>("[data-session-id]").forEach((element) => {
@@ -267,15 +244,8 @@ async function handleAction(action: string, target: HTMLElement): Promise<void> 
     await importCurrentPage(true, { deep: true, model: false });
   } else if (action === "model-import-current") {
     await importCurrentPage(true, { model: true });
-  } else if (action === "toggle-listening") {
-    state.listening = !state.listening;
-    state.lastMessage = state.listening ? "已继续监听" : "已暂停";
   } else if (action === "toggle-session-star") {
     await updateSession((session) => ({ ...session, starred: !session.starred }));
-  } else if (action === "repair-session") {
-    await repairActiveSession();
-  } else if (action === "export-md") {
-    downloadText(`${getActiveSession()?.title ?? "tree"}.md`, exportSessionMarkdown(getActiveSessionOrThrow()));
   } else if (action === "open-options") {
     chrome.runtime.sendMessage({ type: "OPEN_OPTIONS", payload: { sessionId: state.activeSessionId } });
   } else if (action.startsWith("node-")) {
@@ -283,15 +253,6 @@ async function handleAction(action: string, target: HTMLElement): Promise<void> 
     if (!shouldRender) return;
   }
   render();
-}
-
-async function repairActiveSession(): Promise<void> {
-  if (!state.activeSessionId) return;
-  const result = await repo.repairSession(state.activeSessionId);
-  state.sessions = await repo.listSessions();
-  state.lastMessage = result?.report.changed
-    ? `已修复：提升 ${result.report.promotedCrossDimensionChildren} 个跨维度节点，缩短 ${result.report.shortenedTitles} 个标题`
-    : "结构无需修复";
 }
 
 async function bindHistorySessionToCurrentPage(sessionId?: string): Promise<void> {
@@ -534,15 +495,11 @@ function findNode(nodes: ReadingTrailNode[], nodeId: string): ReadingTrailNode |
 }
 
 function countNodes(nodes: ReadingTrailNode[]): number {
-  return nodes.filter((node) => !node.deleted && node.type === "question").length;
+  return questionNodes(nodes).length;
 }
 
-function countDimensionNodes(nodes: ReadingTrailNode[], dimension: string): number {
-  return nodes.filter((node) => !node.deleted && node.type === "question" && node.dimension === dimension).length;
-}
-
-function flattenNodes(nodes: ReadingTrailNode[]): ReadingTrailNode[] {
-  return nodes.filter((node) => node.type === "question");
+function questionNodes(nodes: ReadingTrailNode[]): ReadingTrailNode[] {
+  return nodes.filter((node) => !node.deleted && node.type === "question");
 }
 
 function fallbackQuoteForNode(node: ReadingTrailNode): string {
@@ -551,20 +508,6 @@ function fallbackQuoteForNode(node: ReadingTrailNode): string {
 
 function ensurePageLocatorsIndexed(): void {
   extractDeepSeekTurns(document, window.location.href);
-}
-
-function downloadText(filename: string, content: string): void {
-  const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
-  downloadBlob(filename, blob);
-}
-
-function downloadBlob(filename: string, blob: Blob): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
 }
 
 function escapeHtml(value: string): string {
@@ -638,26 +581,22 @@ function styles(): string {
       .drawer-head strong { display: block; font-size: 16px; }
       .drawer-head span, .session-line span, .empty { color: #6b7280; font-size: 12px; }
       .icon-btn { width: 32px; height: 32px; border: 0; background: rgba(226, 232, 240, .82); border-radius: 8px; cursor: pointer; }
-      .panel, .toolbar, .session-line { padding: 14px 16px; }
+      .panel, .drawer-actions, .session-line { padding: 14px 16px; }
       .panel h2 { font-size: 18px; margin: 0 0 14px; }
       .notice { display: flex; gap: 8px; align-items: flex-start; padding: 10px; background: #f0ede6; border-radius: 8px; margin-bottom: 12px; }
       .title-input { width: 100%; height: 38px; border: 1px solid #d6d0c4; border-radius: 8px; padding: 0 10px; background: #fff; margin-bottom: 10px; }
       button { border: 1px solid #d6d0c4; background: #fff; color: #1f2937; border-radius: 8px; min-height: 32px; padding: 5px 10px; cursor: pointer; }
       button:disabled { opacity: .5; cursor: not-allowed; }
       .primary { background: #0f766e; color: #fff; border-color: #0f766e; }
-      .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
-      .session-line { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; border-top: 1px solid rgba(226, 232, 240, .76); border-bottom: 1px solid rgba(226, 232, 240, .76); padding-top: 10px; padding-bottom: 10px; }
+      .drawer-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 10px; padding-bottom: 8px; }
+      .session-line { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; border-bottom: 1px solid rgba(226, 232, 240, .76); padding-top: 12px; padding-bottom: 10px; }
       .session-line span { grid-column: 2; }
-      .mini-dimensions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 16px 4px; }
-      .mini-dimensions button { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-width: 0; background: rgba(248, 250, 252, .78); border-color: rgba(203, 213, 225, .82); }
-      .mini-dimensions button.active, .preview-head button.active { background: #dcfce7; border-color: #22c55e; color: #166534; }
-      .mini-dimensions span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .mini-dimensions strong { font-size: 12px; color: #64748b; }
+      .star-btn { width: 32px; min-width: 32px; padding: 0; }
       .preview { padding: 10px 16px 16px; display: grid; gap: 8px; }
-      .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .preview-node { width: 100%; display: grid; gap: 4px; text-align: left; background: rgba(255, 255, 255, .76); border-color: rgba(203, 213, 225, .78); }
-      .preview-node span { color: #0f766e; font-size: 12px; }
-      .preview-node strong { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+      .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #475569; }
+      .preview-head span { color: #94a3b8; font-size: 12px; }
+      .preview-node { width: 100%; display: grid; text-align: left; background: rgba(255, 255, 255, .76); border-color: rgba(203, 213, 225, .78); }
+      .preview-node strong { font-size: 13px; font-weight: 650; line-height: 1.38; overflow-wrap: anywhere; }
       .history-mini { margin-top: 18px; display: grid; gap: 8px; }
       .history-mini button { text-align: left; display: flex; justify-content: space-between; gap: 8px; }
     </style>

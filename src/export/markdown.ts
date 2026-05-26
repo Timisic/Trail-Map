@@ -35,10 +35,6 @@ function appendQuestion(lines: string[], node: ReadingTrailNode, module: Explora
   for (const ref of node.sourceRefs) {
     lines.push(`  - 来源: ${ref.locator.url}#${ref.locator.messageHash}`);
   }
-  for (const context of node.answerContexts ?? []) {
-    const preview = context.text.replace(/\s+/g, " ").trim().slice(0, 80);
-    if (preview) lines.push(`  - 回答上下文: ${preview}`);
-  }
 }
 
 function countVisibleQuestions(nodes: ReadingTrailNode[]): number {

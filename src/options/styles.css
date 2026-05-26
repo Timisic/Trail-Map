@@ -57,7 +57,7 @@ p {
   top: 0;
   height: 100vh;
   display: grid;
-  grid-template-rows: auto auto auto 1fr;
+  grid-template-rows: auto auto 1fr;
   gap: 14px;
   padding: 18px;
   border-right: 1px solid #dce3ee;
@@ -392,4 +392,16 @@ p {
 .map-node-card.is-dimmed:hover,
 .map-node-card.is-dimmed:focus-within {
   opacity: .72;
+}
+
+.topbar-settings {
+  position: relative;
+  min-width: 220px;
+  max-width: 280px;
+  padding: 8px 10px;
+}
+
+.topbar-settings summary {
+  cursor: pointer;
+  font-weight: 700;
 }

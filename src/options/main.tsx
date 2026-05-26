@@ -28,9 +28,9 @@ const MODULE_META: Record<ExplorationModule, { color: string }> = {
 function App() {
   const [sessions, setSessions] = useState<LiteratureSession[]>([]);
   const [selectedId, setSelectedId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get("sessionId") ?? undefined);
-  const [activeDimension, setActiveDimension] = useState<ContentDimension | "全部">("全部");
+  const [activeDimension, setActiveDimension] = useState<ContentDimension>(CONTENT_DIMENSIONS[0]);
   const [expandedModules, setExpandedModules] = useState<Set<ExplorationModule>>(() => new Set());
-  const [displayMode, setDisplayMode] = useState<DisplayMode>("refined");
+  const [displayMode] = useState<DisplayMode>("raw");
   const [modelSettings, setModelSettings] = useState<StoredModelSettings>(DEFAULT_MODEL_SETTINGS);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const selected = sessions.find((session) => session.id === selectedId) ?? sessions[0];
@@ -40,10 +40,6 @@ function App() {
     void refresh();
     void refreshModelSettings();
   }, []);
-
-  useEffect(() => {
-    if (selected) setDisplayMode(selected.displayMode);
-  }, [selected?.id]);
 
   async function refresh() {
     const next = await repo.listSessions();
@@ -73,11 +69,7 @@ function App() {
     await refresh();
   }
 
-  async function changeDisplayMode(session: LiteratureSession, mode: DisplayMode) {
-    setDisplayMode(mode);
-    await repo.upsertSession({ ...session, displayMode: mode });
-    await refresh();
-  }
+
 
   function exportMarkdown(session: LiteratureSession) {
     const blob = new Blob([exportSessionMarkdown(session, displayMode)], { type: "text/markdown;charset=utf-8" });
@@ -134,7 +126,7 @@ function App() {
           ))}
         </select>
         <nav className="dimension-nav" aria-label="内容维度聚焦">
-          {(["全部", ...CONTENT_DIMENSIONS] as Array<ContentDimension | "全部">).map((dimension) => {
+          {CONTENT_DIMENSIONS.map((dimension) => {
             const count = selected ? countTopLevelNodes(selected.nodes, dimension) : 0;
             return (
               <button
@@ -149,57 +141,12 @@ function App() {
             );
           })}
         </nav>
-        <section className="model-settings" aria-label="DeepSeek AI 分类/精简设置">
-          <h2>AI 分类/精简设置</h2>
-          <p>默认导入不调用 API；只有点「AI 分类/精简」才会发送用户原始问题，不发送 AI 回答。</p>
-          <label>
-            API Key
-            <input
-              type="password"
-              value={apiKeyDraft}
-              placeholder="sk-..."
-              onChange={(event) => setApiKeyDraft(event.target.value)}
-              onBlur={() => void saveModelSettings({ apiKey: apiKeyDraft })}
-            />
-          </label>
-          <label>
-            模型
-            <select value={modelSettings.model} onChange={(event) => void saveModelSettings({ model: event.target.value })}>
-              <option value="deepseek-v4-flash">deepseek-v4-flash</option>
-              <option value="deepseek-v4-pro">deepseek-v4-pro</option>
-            </select>
-          </label>
-          <label>
-            max_tokens
-            <input
-              type="number"
-              min={256}
-              max={2000}
-              value={modelSettings.maxTokens}
-              onChange={(event) => void saveModelSettings({ maxTokens: Number(event.target.value) })}
-            />
-          </label>
-          <label className="checkbox-line">
-            <input
-              type="checkbox"
-              checked={modelSettings.disableThinking}
-              onChange={(event) => void saveModelSettings({ disableThinking: event.target.checked })}
-            />
-            禁用 thinking
-          </label>
-          {modelSettings.lastUsage && (
-            <p className="usage-line">
-              最近 usage：hit {modelSettings.lastUsage.promptCacheHitTokens ?? "-"} / miss {modelSettings.lastUsage.promptCacheMissTokens ?? "-"} / out{" "}
-              {modelSettings.lastUsage.completionTokens ?? "-"}
-            </p>
-          )}
-        </section>
       </aside>
 
       <section className="workspace">
         <header className="topbar">
           <div>
-            <h1>{activeDimension === "全部" ? "阅读脉络" : `${activeDimension}聚焦`}</h1>
+            <h1>{`${activeDimension}聚焦`}</h1>
             <p>
               {selected
                 ? `${selected.title} · ${selected.sources.length} 来源 · ${countVisibleMapPresentationNodes(selected.nodes, visibleModules, expandedModules)} 可见问题 · ${formatDate(selected.updatedAt)}`
@@ -209,8 +156,6 @@ function App() {
           <div className="controls">
             {selected && (
               <>
-                <button className={displayMode === "raw" ? "active" : ""} onClick={() => changeDisplayMode(selected, "raw")}>原始问题</button>
-                <button className={displayMode === "refined" ? "active" : ""} onClick={() => changeDisplayMode(selected, "refined")}>精简问题</button>
                 <button
                   aria-label={selected.starred ? "取消星标" : "设为星标"}
                   title={selected.starred ? "取消星标" : "设为星标"}
@@ -221,6 +166,52 @@ function App() {
                 </button>
                 <button onClick={() => repairSelectedSession(selected)}>修复结构</button>
                 <button onClick={() => exportMarkdown(selected)}>Markdown</button>
+                <details className="model-settings topbar-settings">
+                  <summary>AI 设置</summary>
+                  <p>默认导入不调用 API；只有点「AI 分类」才会发送用户原始问题，不发送回答内容。</p>
+                  <label>
+                    API Key
+                    <input
+                      type="password"
+                      value={apiKeyDraft}
+                      placeholder="sk-..."
+                      onChange={(event) => setApiKeyDraft(event.target.value)}
+                      onBlur={() => void saveModelSettings({ apiKey: apiKeyDraft })}
+                    />
+                  </label>
+                  <label>
+                    模型
+                    <select value={modelSettings.model} onChange={(event) => void saveModelSettings({ model: event.target.value })}>
+                      <option value="deepseek-v4-flash">deepseek-v4-flash</option>
+                      <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+                    </select>
+                  </label>
+                  <label>
+                    max_tokens
+                    <input
+                      type="number"
+                      min={256}
+                      max={2000}
+                      value={modelSettings.maxTokens}
+                      onChange={(event) => void saveModelSettings({ maxTokens: Number(event.target.value) })}
+                    />
+                  </label>
+                  <label className="checkbox-line">
+                    <input
+                      type="checkbox"
+                      checked={modelSettings.disableThinking}
+                      onChange={(event) => void saveModelSettings({ disableThinking: event.target.checked })}
+                    />
+                    禁用 thinking
+                  </label>
+                  {modelSettings.lastUsage && (
+                    <p className="usage-line">
+                      最近 usage：hit {modelSettings.lastUsage.promptCacheHitTokens ?? "-"} / miss {modelSettings.lastUsage.promptCacheMissTokens ?? "-"} / out{" "}
+                      {modelSettings.lastUsage.completionTokens ?? "-"}
+                    </p>
+                  )}
+                </details>
+
               </>
             )}
           </div>
@@ -256,7 +247,7 @@ function MindMapOverview({
   session: LiteratureSession;
   modules: ExplorationModule[];
   expandedModules: ReadonlySet<ExplorationModule>;
-  activeDimension: ContentDimension | "全部";
+  activeDimension: ContentDimension;
   displayMode: DisplayMode;
   onToggleExpanded: (module: ExplorationModule) => void;
   onJump: (node: ReadingTrailNode) => void;
@@ -298,7 +289,7 @@ function MapModuleBranch({
   module: ExplorationModule;
   session: LiteratureSession;
   expanded: boolean;
-  activeDimension: ContentDimension | "全部";
+  activeDimension: ContentDimension;
   displayMode: DisplayMode;
   onToggleExpanded: (module: ExplorationModule) => void;
   onJump: (node: ReadingTrailNode) => void;
@@ -317,12 +308,11 @@ function MapModuleBranch({
       <div className="map-node-stack" id={listId}>
         {nodes.length === 0 && <span className="empty-pill">暂无</span>}
         {nodes.map((node) => {
-          const dimmed = activeDimension !== "全部" && node.dimension !== activeDimension;
+          const dimmed = node.dimension !== activeDimension;
           return (
             <article className={`map-node-card${dimmed ? " is-dimmed" : ""}`} key={node.id}>
               <button className="map-node-title" onClick={() => onJump(node)}>
                 <strong>{displayTextForNode(node, displayMode)}</strong>
-                <span>{node.dimension} · {getNodeExplorationModule(node)}</span>
               </button>
             </article>
           );
@@ -341,13 +331,13 @@ function fallbackQuoteForNode(node: ReadingTrailNode): string {
   return node.rawText.replace(/\s+/g, " ").trim();
 }
 
-function displayTextForNode(node: ReadingTrailNode, displayMode: DisplayMode): string {
-  const text = (displayMode === "raw" ? node.rawText : node.refinedText || node.title || node.rawText).replace(/\s+/g, " ").trim();
+function displayTextForNode(node: ReadingTrailNode, _displayMode: DisplayMode): string {
+  const text = node.rawText.replace(/\s+/g, " ").trim();
   return text.length > 56 ? `${text.slice(0, 55)}…` : text;
 }
 
-function countTopLevelNodes(nodes: ReadingTrailNode[], dimension: ContentDimension | "全部"): number {
-  return nodes.filter((node) => node.type === "question" && !node.deleted && (dimension === "全部" || node.dimension === dimension)).length;
+function countTopLevelNodes(nodes: ReadingTrailNode[], dimension: ContentDimension): number {
+  return nodes.filter((node) => node.type === "question" && !node.deleted && node.dimension === dimension).length;
 }
 
 function countModuleNodes(nodes: ReadingTrailNode[], module: ExplorationModule): number {

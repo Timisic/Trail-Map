@@ -14,7 +14,10 @@ describe("exportSessionMarkdown", () => {
       createdAt: "2026-05-25T00:00:00.000Z",
       source: { url: "https://chat.deepseek.com/a", conversationId: "conv", messageIndex: 0, messageHash: "u1" }
     };
-    const nodes = generateReadingTrailMap(session, source, [turn]).nodes;
+    const nodes = generateReadingTrailMap(session, source, [turn]).nodes.map((node) => ({
+      ...node,
+      answerContexts: [{ turnId: "a1", text: "这是 AI 回答，不应该出现在导出内容中。" }]
+    }));
     const markdown = exportSessionMarkdown({ ...session, sources: [source], nodes });
 
     expect(markdown).toContain("# 测试论文");
@@ -22,5 +25,7 @@ describe("exportSessionMarkdown", () => {
     expect(markdown).toContain("## 拓展迁移");
     expect(markdown).toContain("维度:方法");
     expect(markdown).toContain("来源: https://chat.deepseek.com/a#u1");
+    expect(markdown).not.toContain("这是 AI 回答");
+    expect(markdown).not.toContain("回答上下文");
   });
 });
