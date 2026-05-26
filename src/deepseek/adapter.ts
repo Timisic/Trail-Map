@@ -284,6 +284,9 @@ function removePreviousHighlights(): void {
 }
 
 function findMessageCandidates(root: ParentNode): RawMessageCandidate[] {
+  const navigationQuestions = findDeepSeekQuestionNavigationCandidates(root);
+  if (navigationQuestions.length >= 2) return navigationQuestions;
+
   const selectors = [
     "[data-message-author-role]",
     "[data-testid*='conversation-turn']",
@@ -298,6 +301,83 @@ function findMessageCandidates(root: ParentNode): RawMessageCandidate[] {
 
   if (candidates.length >= 2) return dedupeNested(candidates);
   return fallbackCandidates(root);
+}
+
+function findDeepSeekQuestionNavigationCandidates(root: ParentNode): RawMessageCandidate[] {
+  const containerSelectors = [
+    "aside",
+    "nav",
+    "[role='navigation']",
+    "[class*='nav']",
+    "[class*='toc']",
+    "[class*='anchor']",
+    "[class*='outline']",
+    "[class*='catalog']",
+    "[class*='context']",
+    "[class*='side']",
+    "[class*='right']",
+    "div"
+  ];
+  const containers = uniqueElements(containerSelectors.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]));
+  const ranked = containers
+    .map((container) => ({ container, items: questionNavigationItems(container), score: scoreQuestionNavigationContainer(container) }))
+    .filter((candidate) => candidate.items.length >= 2 && candidate.score > 0)
+    .sort((left, right) => right.score - left.score);
+  const best = ranked[0];
+  if (!best) return [];
+  return dedupeByText(best.items).map((item) => ({ element: item.element, role: "user", text: item.text }));
+}
+
+function questionNavigationItems(container: HTMLElement): Array<{ element: HTMLElement; text: string }> {
+  const items = uniqueElements([...container.querySelectorAll<HTMLElement>("button, a, li, div, span, p")]);
+  const candidates = items
+    .map((element) => ({ element, text: cleanDeepSeekUserQuestionText(visibleText(element)) }))
+    .filter((item) => isQuestionNavigationLeaf(item.element, item.text));
+  return candidates;
+}
+
+function isQuestionNavigationLeaf(element: HTMLElement, text: string): boolean {
+  if (!isLikelyOriginalQuestionText(text)) return false;
+  const childTexts = [...element.querySelectorAll<HTMLElement>("button, a, li, div, span, p")]
+    .map((child) => cleanDeepSeekUserQuestionText(visibleText(child)))
+    .filter(Boolean);
+  return !childTexts.some((childText) => childText !== text && text.includes(childText));
+}
+
+function scoreQuestionNavigationContainer(container: HTMLElement): number {
+  const items = questionNavigationItems(container);
+  const uniqueQuestionCount = new Set(items.map((item) => normalizeQuestionNavText(item.text))).size;
+  if (uniqueQuestionCount < 2) return 0;
+  const text = visibleText(container);
+  const noisyNavigationPenalty = /开启新对话|昨天|7 天内|30 天内|内容由 AI 生成|给 DeepSeek 发送消息/.test(text) ? 500 : 0;
+  const longParagraphPenalty = Math.floor(text.length / 1200) * 80;
+  const rect = typeof container.getBoundingClientRect === "function" ? container.getBoundingClientRect() : undefined;
+  const rightRailBonus = rect && window.innerWidth > 0 && rect.left > window.innerWidth * 0.5 ? 180 : 0;
+  return uniqueQuestionCount * 120 + rightRailBonus - noisyNavigationPenalty - longParagraphPenalty;
+}
+
+function dedupeByText(items: Array<{ element: HTMLElement; text: string }>): Array<{ element: HTMLElement; text: string }> {
+  const seen = new Set<string>();
+  const result: Array<{ element: HTMLElement; text: string }> = [];
+  for (const item of items) {
+    const key = normalizeQuestionNavText(item.text);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+  }
+  return result;
+}
+
+function isLikelyOriginalQuestionText(text: string): boolean {
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (compact.length < 4 || compact.length > 360) return false;
+  if (/^(DeepSeek|Reading Trail Map|AI\s*设置|同步问题|深度导入|AI 分类|打开导图|暂无)$/i.test(compact)) return false;
+  if (/[？?]/.test(compact)) return true;
+  return /^(总结|翻译|解释|分析|比较|列出|分条目|帮我|请|什么是|为什么|如何|怎么|为了|给我)/.test(compact);
+}
+
+function normalizeQuestionNavText(text: string): string {
+  return text.replace(/\s+/g, " ").replace(/[。.!！]+$/g, "").trim().toLowerCase();
 }
 
 function toCandidate(element: HTMLElement): RawMessageCandidate | undefined {

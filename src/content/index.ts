@@ -27,6 +27,7 @@ interface ContentState {
   panelHeight?: number;
   lastImportFingerprint?: string;
   lastModelFingerprint?: string;
+  autoImportTimer?: number;
 }
 
 const state: ContentState = {
@@ -63,14 +64,15 @@ async function bootstrap(): Promise<void> {
   state.listening = Boolean(state.activeSessionId);
   if (state.activeSessionId) state.lastMessage = "已恢复已导入来源";
   render();
-  if (!state.activeSessionId) {
+  installAutoImportObserver();
+  if (state.activeSessionId) {
+    scheduleAutoImport(350);
+  } else {
     scheduleSessionRecovery();
   }
   window.setInterval(() => {
-    if (state.listening && state.activeSessionId) {
-      void importCurrentPage(false, { model: false });
-    }
-  }, 8000);
+    scheduleAutoImport(0);
+  }, 30000);
 }
 
 function scheduleSessionRecovery(attempt = 1): void {
@@ -78,6 +80,25 @@ function scheduleSessionRecovery(attempt = 1): void {
   window.setTimeout(() => {
     void recoverActiveSession(attempt);
   }, attempt * 500);
+}
+
+function installAutoImportObserver(): void {
+  if (typeof MutationObserver === "undefined") return;
+  const observer = new MutationObserver((mutations) => {
+    if (!state.listening || !state.activeSessionId) return;
+    if (mutations.every((mutation) => mutation.target instanceof Element && mutation.target.closest(`#${ROOT_ID}`))) return;
+    scheduleAutoImport(900);
+  });
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
+function scheduleAutoImport(delayMs: number): void {
+  if (!state.listening || !state.activeSessionId) return;
+  if (state.autoImportTimer) window.clearTimeout(state.autoImportTimer);
+  state.autoImportTimer = window.setTimeout(() => {
+    state.autoImportTimer = undefined;
+    void importCurrentPage(false, { model: false });
+  }, delayMs);
 }
 
 async function recoverActiveSession(attempt: number): Promise<void> {
@@ -88,6 +109,7 @@ async function recoverActiveSession(attempt: number): Promise<void> {
     state.listening = true;
     state.lastMessage = "已恢复已导入来源";
     render();
+    scheduleAutoImport(350);
     return;
   }
   scheduleSessionRecovery(attempt + 1);
@@ -328,6 +350,7 @@ async function importCurrentPage(showMessage: boolean, options: { deep?: boolean
     state.lastMessage = showMessage
       ? importStatusMessage(modelResponse, turns.length, result.addedNodeIds.length, result.mergedNodeIds.length, options.deep, options.model)
       : state.lastMessage;
+    if (!showMessage && state.open) render();
   } finally {
     state.importing = false;
   }
