@@ -41,6 +41,72 @@ describe("generateReadingTrailMap", () => {
     expect(second.nodes[0].answerContexts?.map((item) => item.turnId)).toEqual(["a1", "a2"]);
   });
 
+  it("prunes legacy answer-derived nodes for the current conversation on re-sync", () => {
+    const session = createEmptySession("Paper");
+    const source = createSource("current-page", "DeepSeek", "https://chat.deepseek.com/a", "conv1");
+    const legacyAnswerNode = {
+      ...generateReadingTrailMap(session, source, [turn("a1", "assistant", "16种实验条件，涉及2人组与4人组", 1)]).nodes[0],
+      id: "legacy-answer-node",
+      rawText: "16种实验条件，涉及2人组与4人组",
+      sourceRefs: [
+        {
+          sourceId: source.id,
+          turnId: "a1",
+          locator: turn("a1", "assistant", "16种实验条件，涉及2人组与4人组", 1).source,
+          rawSnapshot: "16种实验条件，涉及2人组与4人组"
+        }
+      ]
+    };
+
+    const synced = generateReadingTrailMap({ ...session, nodes: [legacyAnswerNode] }, source, [
+      turn("u1", "user", "研究采用了怎样的实验设计？", 0),
+      turn("a1", "assistant", "16种实验条件，涉及2人组与4人组", 1)
+    ]);
+
+    expect(synced.nodes).toHaveLength(1);
+    expect(synced.nodes[0].rawText).toBe("研究采用了怎样的实验设计？");
+    expect(synced.nodes[0].sourceRefs[0].turnId).toBe("u1");
+  });
+
+  it("prunes legacy answer-derived nodes on DeepSeek share-page re-sync", () => {
+    const session = createEmptySession("Paper");
+    const oldSource = createSource("current-page", "Old DeepSeek", "https://chat.deepseek.com/a/chat/s/original", "old-conv");
+    const shareSource = createSource("current-page", "DeepSeek Share", "https://chat.deepseek.com/share/abc123", "share-conv");
+    const legacyAnswerNode = {
+      ...generateReadingTrailMap(session, oldSource, [turn("old-a1", "assistant", "这是模型回答里的研究背景长段落", 1, "old-conv")]).nodes[0],
+      id: "legacy-share-answer-node",
+      rawText: "这是模型回答里的研究背景长段落",
+      sourceRefs: [
+        {
+          sourceId: oldSource.id,
+          turnId: "old-a1",
+          locator: turn("old-a1", "assistant", "这是模型回答里的研究背景长段落", 1, "old-conv").source,
+          rawSnapshot: "这是模型回答里的研究背景长段落"
+        }
+      ]
+    };
+
+    const synced = generateReadingTrailMap({ ...session, nodes: [legacyAnswerNode] }, shareSource, [
+      turn("share-u1", "user", "总结文章内容", 0, "share-conv"),
+      turn("share-a1", "assistant", "这是模型回答里的研究背景长段落", 1, "share-conv")
+    ]);
+
+    expect(synced.nodes).toHaveLength(1);
+    expect(synced.nodes[0].rawText).toBe("总结文章内容");
+  });
+
+  it("refreshes stale attachment-prefixed question text for the same user turn", () => {
+    const session = createEmptySession("Paper");
+    const source = createSource("current-page", "DeepSeek", "https://chat.deepseek.com/a", "conv1");
+    const stale = generateReadingTrailMap(session, source, [turn("u1", "user", "paper.pdf PDF 4.17MB 总结文章内容", 0)]).nodes[0];
+
+    const refreshed = generateReadingTrailMap({ ...session, nodes: [stale] }, source, [turn("u1", "user", "总结文章内容", 0)]);
+
+    expect(refreshed.nodes).toHaveLength(1);
+    expect(refreshed.nodes[0].rawText).toBe("总结文章内容");
+    expect(refreshed.nodes[0].title).toBe("总结文章内容");
+  });
+
   it("refreshes every split branch for the same question when re-importing the current page", () => {
     const session = createEmptySession("Paper");
     const oldSource = createSource("current-page", "Old DeepSeek", "https://chat.deepseek.com/a/chat/s/old", "old-conv");

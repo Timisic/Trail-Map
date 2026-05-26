@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createEmptySession, createSource, generateReadingTrailMap } from "../domain/mapGenerator";
-import { CONTENT_DIMENSIONS, type DisplayMode, type LiteratureSession, type NormalizedTurn, type ReadingTrailNode } from "../domain/types";
-import { exportSessionMarkdown } from "../export/markdown";
+import { CONTENT_DIMENSIONS, type ContentDimension, type DisplayMode, type LiteratureSession, type NormalizedTurn, type ReadingTrailNode } from "../domain/types";
 import "./styles.css";
 
 const sampleTurns: NormalizedTurn[] = [
@@ -37,7 +36,7 @@ function App() {
   const [title, setTitle] = useState("Attention Is All You Need 阅读");
   const [session, setSession] = useState<LiteratureSession | null>(null);
   const [displayMode, setDisplayMode] = useState<DisplayMode>("refined");
-  const [selectedDimension, setSelectedDimension] = useState("全部");
+  const [selectedDimension, setSelectedDimension] = useState<ContentDimension>(CONTENT_DIMENSIONS[0]);
   const [toast, setToast] = useState("未绑定");
 
   const visibleNodes = useMemo(() => session?.nodes.filter((node) => !node.deleted) ?? [], [session]);
@@ -60,18 +59,6 @@ function App() {
   function updateNode(nodeId: string, mutator: (node: ReadingTrailNode) => ReadingTrailNode) {
     if (!session) return;
     setSession({ ...session, nodes: session.nodes.map((node) => mutateNode(node, nodeId, mutator)), updatedAt: new Date().toISOString() });
-  }
-
-  function exportMarkdown() {
-    if (!session) return;
-    const markdown = exportSessionMarkdown(session, displayMode);
-    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${session.title}.md`;
-    link.click();
-    URL.revokeObjectURL(url);
   }
 
   return (
@@ -103,7 +90,7 @@ function App() {
       </main>
 
       <button className={`pet ${session ? "active" : ""}`} onClick={() => setDrawerOpen((value) => !value)}>
-        <img src="/assets/cat.jpg" alt="Tree MVP cat" />
+        <img src="/assets/cat.jpg" alt="Reading Trail Map cat" />
         <span>{session ? "监听中" : "未绑定"}</span>
       </button>
 
@@ -138,14 +125,13 @@ function App() {
                   导入当前页
                 </button>
                 <button onClick={() => setDisplayMode((mode) => (mode === "refined" ? "raw" : "refined"))}>{displayMode === "refined" ? "提炼" : "原文"}</button>
-                <button onClick={exportMarkdown}>导出 Markdown</button>
               </section>
               <section className="session-line">
                 <strong>{session.title}</strong>
                 <span>{session.sources.length} 来源 · {countNodes(session.nodes)} 节点</span>
               </section>
               <section className="filters">
-                {["全部", ...CONTENT_DIMENSIONS].map((dimension) => (
+                {CONTENT_DIMENSIONS.map((dimension) => (
                   <button key={dimension} className={selectedDimension === dimension ? "selected" : ""} onClick={() => setSelectedDimension(dimension)}>
                     {dimension}
                   </button>
@@ -154,7 +140,7 @@ function App() {
               <section className="tree">
                 {CONTENT_DIMENSIONS.map((dimension) => {
                   const nodes = session.nodes.filter((node) => node.dimension === dimension && !node.deleted);
-                  const muted = selectedDimension !== "全部" && selectedDimension !== dimension;
+                  const muted = selectedDimension !== dimension;
                   return (
                     <div className={`dimension ${muted ? "muted" : ""}`} key={dimension}>
                       <h3>

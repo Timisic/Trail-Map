@@ -393,15 +393,3 @@ p {
 .map-node-card.is-dimmed:focus-within {
   opacity: .72;
 }
-
-.topbar-settings {
-  position: relative;
-  min-width: 220px;
-  max-width: 280px;
-  padding: 8px 10px;
-}
-
-.topbar-settings summary {
-  cursor: pointer;
-  font-weight: 700;
-}

@@ -301,7 +301,7 @@ function findMessageCandidates(root: ParentNode): RawMessageCandidate[] {
 }
 
 function toCandidate(element: HTMLElement): RawMessageCandidate | undefined {
-  const text = visibleText(element);
+  const text = cleanDeepSeekUserQuestionText(visibleText(element));
   if (!text) return undefined;
   const role = inferRole(element, text);
   if (role === "unknown" && text.length > 1200) return undefined;
@@ -319,7 +319,7 @@ function inferRole(element: HTMLElement, text: string): ConversationRole {
 
 function fallbackCandidates(root: ParentNode): RawMessageCandidate[] {
   const textBlocks = [...root.querySelectorAll<HTMLElement>("main p, main li, main pre, main table")]
-    .map((element) => ({ element, text: visibleText(element) }))
+    .map((element) => ({ element, text: cleanDeepSeekUserQuestionText(visibleText(element)) }))
     .filter((item) => item.text.length > 12 && item.text.length < 3000);
   return textBlocks.map((item, index) => ({
     element: item.element,
@@ -332,6 +332,13 @@ function visibleText(element: HTMLElement): string {
   const style = window.getComputedStyle(element);
   if (style.display === "none" || style.visibility === "hidden") return "";
   return element.innerText.replace(/\s+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export function cleanDeepSeekUserQuestionText(text: string): string {
+  return text
+    .replace(/\b[^\n]*?\.(?:pdf|docx?|pptx?|xlsx?|txt|md|png|jpe?g)\s+(?:PDF|DOCX?|PPTX?|XLSX?|TXT|MD|PNG|JPE?G)\s+\d+(?:\.\d+)?\s*(?:KB|MB|GB)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function uniqueElements(elements: HTMLElement[]): HTMLElement[] {

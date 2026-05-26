@@ -8,7 +8,8 @@ export function generateReadingTrailMap(
   turns: NormalizedTurn[]
 ): MapGenerationResult {
   const normalizedTurns = normalizeConversationRoles(turns);
-  const nextNodes = session.nodes.map(cloneNode);
+  const userTurns = normalizedTurns.filter((turn) => turn.role === "user" && turn.text.trim());
+  const nextNodes = session.nodes.map(cloneNode).filter((node) => shouldKeepExistingNode(node, source, userTurns));
   const addedNodeIds: string[] = [];
   const mergedNodeIds: string[] = [];
   const needsConfirmationNodeIds: string[] = [];
@@ -23,7 +24,9 @@ export function generateReadingTrailMap(
 
     if (matchingExisting.length > 0) {
       for (const existing of matchingExisting) {
+        const alreadyBoundToTurn = existing.sourceRefs.some((ref) => ref.turnId === turn.id);
         mergeSourceRef(existing, source, turn);
+        if (alreadyBoundToTurn || existing.id === questionId) refreshQuestionText(existing, turn);
         if (answer) mergeAnswerContext(existing, answer);
         existing.updatedAt = new Date().toISOString();
         mergedNodeIds.push(existing.id);
@@ -42,6 +45,29 @@ export function generateReadingTrailMap(
   }
 
   return { nodes: nextNodes, addedNodeIds, mergedNodeIds, needsConfirmationNodeIds };
+}
+
+function refreshQuestionText(node: ReadingTrailNode, turn: NormalizedTurn): void {
+  if (isSameQuestionText(node.rawText, turn.text)) return;
+  if (!node.sourceRefs.some((ref) => ref.turnId === turn.id)) return;
+  node.rawText = turn.text;
+  if (!node.userEditedFields.includes("title")) node.title = refineTitle(turn.text);
+  if (!node.userEditedFields.includes("refinedText")) node.refinedText = refineText(turn.text);
+}
+
+function shouldKeepExistingNode(node: ReadingTrailNode, source: DeepSeekSource, userTurns: NormalizedTurn[]): boolean {
+  const currentRefs = node.sourceRefs.filter((ref) => ref.sourceId === source.id || ref.locator.conversationId === source.conversationId);
+  const userTurnIds = new Set(userTurns.map((turn) => turn.id));
+  if (node.sourceRefs.some((ref) => userTurnIds.has(ref.turnId))) return true;
+  const userTexts = new Set(userTurns.map((turn) => normalizeForHash(turn.text)));
+  const matchesVisibleUserQuestion = userTexts.has(normalizeForHash(node.rawText)) || userTurns.some((turn) => isSimilarQuestion(node.rawText, turn.text));
+  if (matchesVisibleUserQuestion) return true;
+  if (currentRefs.length === 0 && !isSharePageSource(source)) return true;
+  return false;
+}
+
+function isSharePageSource(source: DeepSeekSource): boolean {
+  return Boolean(source.url && /\/share\//i.test(source.url));
 }
 
 function normalizeConversationRoles(turns: NormalizedTurn[]): NormalizedTurn[] {

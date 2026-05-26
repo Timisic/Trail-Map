@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { candidateTextMatchesQuote, getDeepSeekConversationId, sourceMatchesCurrentConversation, shouldScrollIntoView } from "./adapter";
+import { candidateTextMatchesQuote, cleanDeepSeekUserQuestionText, getDeepSeekConversationId, sourceMatchesCurrentConversation, shouldScrollIntoView } from "./adapter";
 
 describe("DeepSeek source identity", () => {
   it("uses the shared conversation slug instead of volatile query parameters", () => {
@@ -39,6 +39,13 @@ describe("source jump quote matching", () => {
 
   it("matches quotes across punctuation differences before accepting an indexed message", () => {
     expect(candidateTextMatchesQuote("分层助手在“核对来源”任务上准确率提升23%。", "在核对来源任务上准确率提升23%")).toBe(true);
+  });
+});
+
+describe("DeepSeek user question cleanup", () => {
+  it("removes uploaded-file labels before storing the original question", () => {
+    expect(cleanDeepSeekUserQuestionText("paper-name (1).pdf PDF 4.17MB 总结文章内容")).toBe("总结文章内容");
+    expect(cleanDeepSeekUserQuestionText("1-s2.0-S1364661325001524-main-3.pdf PDF 924.95KB 翻译第8-9页")).toBe("翻译第8-9页");
   });
 });
 

@@ -64,11 +64,6 @@ function App() {
     await refresh();
   }
 
-  async function repairSelectedSession(session: LiteratureSession) {
-    await repo.repairSession(session.id);
-    await refresh();
-  }
-
 
 
   function exportMarkdown(session: LiteratureSession) {
@@ -141,6 +136,51 @@ function App() {
             );
           })}
         </nav>
+        <details className="model-settings">
+          <summary>AI 设置</summary>
+          <p>默认导入不调用 API；只有点「AI 分类」才会发送用户原始问题，不发送回答内容。</p>
+          <label>
+            API Key
+            <input
+              type="password"
+              value={apiKeyDraft}
+              placeholder="sk-..."
+              onChange={(event) => setApiKeyDraft(event.target.value)}
+              onBlur={() => void saveModelSettings({ apiKey: apiKeyDraft })}
+            />
+          </label>
+          <label>
+            模型
+            <select value={modelSettings.model} onChange={(event) => void saveModelSettings({ model: event.target.value })}>
+              <option value="deepseek-v4-flash">deepseek-v4-flash</option>
+              <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+            </select>
+          </label>
+          <label>
+            max_tokens
+            <input
+              type="number"
+              min={256}
+              max={2000}
+              value={modelSettings.maxTokens}
+              onChange={(event) => void saveModelSettings({ maxTokens: Number(event.target.value) })}
+            />
+          </label>
+          <label className="checkbox-line">
+            <input
+              type="checkbox"
+              checked={modelSettings.disableThinking}
+              onChange={(event) => void saveModelSettings({ disableThinking: event.target.checked })}
+            />
+            禁用 thinking
+          </label>
+          {modelSettings.lastUsage && (
+            <p className="usage-line">
+              最近 usage：hit {modelSettings.lastUsage.promptCacheHitTokens ?? "-"} / miss {modelSettings.lastUsage.promptCacheMissTokens ?? "-"} / out{" "}
+              {modelSettings.lastUsage.completionTokens ?? "-"}
+            </p>
+          )}
+        </details>
       </aside>
 
       <section className="workspace">
@@ -164,53 +204,8 @@ function App() {
                 >
                   {selected.starred ? "★" : "☆"}
                 </button>
-                <button onClick={() => repairSelectedSession(selected)}>修复结构</button>
                 <button onClick={() => exportMarkdown(selected)}>Markdown</button>
-                <details className="model-settings topbar-settings">
-                  <summary>AI 设置</summary>
-                  <p>默认导入不调用 API；只有点「AI 分类」才会发送用户原始问题，不发送回答内容。</p>
-                  <label>
-                    API Key
-                    <input
-                      type="password"
-                      value={apiKeyDraft}
-                      placeholder="sk-..."
-                      onChange={(event) => setApiKeyDraft(event.target.value)}
-                      onBlur={() => void saveModelSettings({ apiKey: apiKeyDraft })}
-                    />
-                  </label>
-                  <label>
-                    模型
-                    <select value={modelSettings.model} onChange={(event) => void saveModelSettings({ model: event.target.value })}>
-                      <option value="deepseek-v4-flash">deepseek-v4-flash</option>
-                      <option value="deepseek-v4-pro">deepseek-v4-pro</option>
-                    </select>
-                  </label>
-                  <label>
-                    max_tokens
-                    <input
-                      type="number"
-                      min={256}
-                      max={2000}
-                      value={modelSettings.maxTokens}
-                      onChange={(event) => void saveModelSettings({ maxTokens: Number(event.target.value) })}
-                    />
-                  </label>
-                  <label className="checkbox-line">
-                    <input
-                      type="checkbox"
-                      checked={modelSettings.disableThinking}
-                      onChange={(event) => void saveModelSettings({ disableThinking: event.target.checked })}
-                    />
-                    禁用 thinking
-                  </label>
-                  {modelSettings.lastUsage && (
-                    <p className="usage-line">
-                      最近 usage：hit {modelSettings.lastUsage.promptCacheHitTokens ?? "-"} / miss {modelSettings.lastUsage.promptCacheMissTokens ?? "-"} / out{" "}
-                      {modelSettings.lastUsage.completionTokens ?? "-"}
-                    </p>
-                  )}
-                </details>
+
 
               </>
             )}
