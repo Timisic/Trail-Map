@@ -1,0 +1,279 @@
+import { makeId, stableHash } from "../domain/hash";
+import { createTextAnchor, normalizeAnchorText } from "../domain/textAnchor";
+import type { ConversationRole, NormalizedTurn, TextAnchorSelector } from "../domain/types";
+
+interface RawMessageCandidate {
+  element: HTMLElement;
+  role: ConversationRole;
+  text: string;
+}
+
+export function getDeepSeekConversationId(locationLike: Location = window.location): string {
+  const path = `${locationLike.pathname}${locationLike.search}`;
+  return stableHash(path || document.title || "deepseek");
+}
+
+export function extractDeepSeekTurns(root: ParentNode = document, url = window.location.href): NormalizedTurn[] {
+  const conversationId = getDeepSeekConversationId();
+  const candidates = findMessageCandidates(root);
+  return candidates.map((candidate, index) => {
+    const messageHash = makeId("msg", `${conversationId}:${index}:${candidate.text}`);
+    const locatorSelector = `data-tree-mvp-message-id="${messageHash}"`;
+    candidate.element.setAttribute("data-tree-mvp-message-id", messageHash);
+    return {
+      id: messageHash,
+      role: candidate.role,
+      text: candidate.text,
+      markdown: candidate.text,
+      createdAt: new Date().toISOString(),
+      source: {
+        url,
+        conversationId,
+        messageIndex: index,
+        messageHash,
+        selector: `[${locatorSelector}]`,
+        textQuote: candidate.text.slice(0, 100)
+      }
+    };
+  });
+}
+
+export function jumpToLocator(selector?: string, textQuote?: string, textAnchor?: TextAnchorSelector): boolean {
+  removePreviousHighlights();
+  ensureHighlightStyles();
+  const target = findLocatorTarget(selector, textQuote);
+  if (!target) return false;
+  const anchor = textAnchor ?? (textQuote ? { exact: textQuote } : undefined);
+  const precise = anchor ? highlightTextAnchor(target, anchor) ?? highlightTextAnchor(document.body, anchor) : undefined;
+  const scrollTarget = precise ?? target;
+  scrollTarget.scrollIntoView({ block: "center", behavior: "smooth" });
+  scrollTarget.animate(
+    [
+      { backgroundColor: "rgba(20, 184, 166, 0.24)" },
+      { backgroundColor: "rgba(20, 184, 166, 0)" }
+    ],
+    { duration: 1600, easing: "ease-out" }
+  );
+  return true;
+}
+
+function findLocatorTarget(selector?: string, textQuote?: string): HTMLElement | undefined {
+  const quote = textQuote?.replace(/\s+/g, " ").trim();
+  if (selector) {
+    const selected = document.querySelector<HTMLElement>(selector);
+    if (selected) return quote ? findSmallestTextMatch(selected, quote) ?? selected : selected;
+  }
+  if (!quote) return undefined;
+  return findSmallestTextMatch(document, quote);
+}
+
+function findSmallestTextMatch(root: ParentNode, quote: string): HTMLElement | undefined {
+  const normalizedQuote = normalizeAnchorText(quote);
+  return [...root.querySelectorAll<HTMLElement>("div, section, article, p, li, h1, h2, h3, h4")]
+    .filter((element) => visibleText(element).replace(/\s+/g, " ").includes(quote) || normalizeAnchorText(visibleText(element)).includes(normalizedQuote))
+    .sort((left, right) => visibleText(left).length - visibleText(right).length)[0];
+}
+
+interface IndexedChar {
+  node: Text;
+  offset: number;
+}
+
+function highlightTextAnchor(root: ParentNode, selector: TextAnchorSelector, allowFuzzyFallback = true): HTMLElement | undefined {
+  const normalizedQuote = normalizeAnchorText(selector.exact);
+  if (!normalizedQuote) return undefined;
+  const index = buildTextIndex(root);
+  const start = findBestMatch(index.text, normalizedQuote, selector);
+  if (start === undefined) {
+    if (!allowFuzzyFallback) return undefined;
+    const fallbackAnchor = createTextAnchor(textContentForAnchor(root), selector.exact);
+    if (!fallbackAnchor || normalizeAnchorText(fallbackAnchor.exact) === normalizedQuote) return undefined;
+    return highlightTextAnchor(root, fallbackAnchor, false);
+  }
+  const end = start + normalizedQuote.length;
+  const spans: HTMLElement[] = [];
+  const affected = affectedTextNodes(index.positions, start, end);
+  for (const item of affected.reverse()) {
+    const range = document.createRange();
+    range.setStart(item.node, item.startOffset);
+    range.setEnd(item.node, item.endOffset);
+    const span = document.createElement("mark");
+    span.className = "tree-mvp-source-highlight";
+    try {
+      range.surroundContents(span);
+      spans.unshift(span);
+    } catch {
+      const fallback = item.node.parentElement;
+      if (fallback) fallback.classList.add("tree-mvp-source-highlight-fallback");
+    }
+  }
+  return spans[0];
+}
+
+function textContentForAnchor(root: ParentNode): string {
+  if (root instanceof HTMLElement) return visibleText(root);
+  return root.textContent?.replace(/\s+/g, " ").trim() ?? "";
+}
+
+function buildTextIndex(root: ParentNode): { text: string; positions: IndexedChar[] } {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest("#tree-mvp-root, .tree-mvp-source-highlight, script, style")) return NodeFilter.FILTER_REJECT;
+      if (!node.textContent?.trim()) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  let text = "";
+  const positions: IndexedChar[] = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const value = node.data;
+    for (let offset = 0; offset < value.length; offset += 1) {
+      const normalized = normalizeAnchorText(value[offset]);
+      if (!normalized) continue;
+      text += normalized;
+      positions.push({ node, offset });
+    }
+  }
+  return { text, positions };
+}
+
+function affectedTextNodes(positions: IndexedChar[], start: number, end: number): Array<{ node: Text; startOffset: number; endOffset: number }> {
+  const slices = positions.slice(start, end);
+  const byNode = new Map<Text, { node: Text; startOffset: number; endOffset: number }>();
+  for (const position of slices) {
+    const current = byNode.get(position.node);
+    if (current) {
+      current.startOffset = Math.min(current.startOffset, position.offset);
+      current.endOffset = Math.max(current.endOffset, position.offset + 1);
+    } else {
+      byNode.set(position.node, { node: position.node, startOffset: position.offset, endOffset: position.offset + 1 });
+    }
+  }
+  return [...byNode.values()];
+}
+
+function findBestMatch(normalizedText: string, normalizedQuote: string, selector: TextAnchorSelector): number | undefined {
+  const matches = findAllMatches(normalizedText, normalizedQuote);
+  if (matches.length === 0) return undefined;
+  return matches
+    .map((start) => ({ start, score: scoreMatch(normalizedText, start, start + normalizedQuote.length, selector) }))
+    .sort((left, right) => right.score - left.score || left.start - right.start)[0]?.start;
+}
+
+function findAllMatches(source: string, query: string): number[] {
+  const matches: number[] = [];
+  let index = source.indexOf(query);
+  while (index >= 0) {
+    matches.push(index);
+    index = source.indexOf(query, index + 1);
+  }
+  return matches;
+}
+
+function scoreMatch(normalizedText: string, start: number, end: number, selector: TextAnchorSelector): number {
+  let score = normalizeAnchorText(selector.exact).length * 10;
+  if (selector.prefix) score += commonSuffixLength(normalizedText.slice(0, start), normalizeAnchorText(selector.prefix)) * 4;
+  if (selector.suffix) score += commonPrefixLength(normalizedText.slice(end), normalizeAnchorText(selector.suffix)) * 4;
+  return score;
+}
+
+function commonPrefixLength(left: string, right: string): number {
+  const length = Math.min(left.length, right.length);
+  let index = 0;
+  while (index < length && left[index] === right[index]) index += 1;
+  return index;
+}
+
+function commonSuffixLength(left: string, right: string): number {
+  const length = Math.min(left.length, right.length);
+  let index = 0;
+  while (index < length && left[left.length - 1 - index] === right[right.length - 1 - index]) index += 1;
+  return index;
+}
+
+function ensureHighlightStyles(): void {
+  if (document.getElementById("tree-mvp-source-highlight-style")) return;
+  const style = document.createElement("style");
+  style.id = "tree-mvp-source-highlight-style";
+  style.textContent = `
+    .tree-mvp-source-highlight,
+    .tree-mvp-source-highlight-fallback {
+      background: rgba(250, 204, 21, 0.55) !important;
+      box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.3), 0 6px 18px rgba(217, 119, 6, 0.22) !important;
+      border-radius: 4px;
+      transition: background 0.2s ease;
+    }
+  `;
+  document.documentElement.append(style);
+}
+
+function removePreviousHighlights(): void {
+  document.querySelectorAll("mark.tree-mvp-source-highlight").forEach((mark) => {
+    mark.replaceWith(document.createTextNode(mark.textContent ?? ""));
+  });
+  document.querySelectorAll(".tree-mvp-source-highlight-fallback").forEach((element) => {
+    element.classList.remove("tree-mvp-source-highlight-fallback");
+  });
+  document.body.normalize();
+}
+
+function findMessageCandidates(root: ParentNode): RawMessageCandidate[] {
+  const selectors = [
+    "[data-message-author-role]",
+    "[data-testid*='conversation-turn']",
+    "[class*='message']",
+    "[class*='chat'] article",
+    "article"
+  ];
+  const elements = uniqueElements(selectors.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]));
+  const candidates = elements
+    .map((element) => toCandidate(element))
+    .filter((candidate): candidate is RawMessageCandidate => Boolean(candidate && candidate.text.length >= 2));
+
+  if (candidates.length >= 2) return dedupeNested(candidates);
+  return fallbackCandidates(root);
+}
+
+function toCandidate(element: HTMLElement): RawMessageCandidate | undefined {
+  const text = visibleText(element);
+  if (!text) return undefined;
+  const role = inferRole(element, text);
+  if (role === "unknown" && text.length > 1200) return undefined;
+  return { element, role, text };
+}
+
+function inferRole(element: HTMLElement, text: string): ConversationRole {
+  const attrs = `${element.getAttribute("data-message-author-role") ?? ""} ${element.getAttribute("class") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
+  if (/user|human|用户|我/.test(attrs)) return "user";
+  if (/assistant|ai|deepseek|bot|回答|助手/.test(attrs)) return "assistant";
+  if (/^(我|用户|User)[:：]/i.test(text)) return "user";
+  if (/^(DeepSeek|AI|Assistant)[:：]/i.test(text)) return "assistant";
+  return "unknown";
+}
+
+function fallbackCandidates(root: ParentNode): RawMessageCandidate[] {
+  const textBlocks = [...root.querySelectorAll<HTMLElement>("main p, main li, main pre, main table")]
+    .map((element) => ({ element, text: visibleText(element) }))
+    .filter((item) => item.text.length > 12 && item.text.length < 3000);
+  return textBlocks.map((item, index) => ({
+    element: item.element,
+    role: index % 2 === 0 ? "user" : "assistant",
+    text: item.text
+  }));
+}
+
+function visibleText(element: HTMLElement): string {
+  const style = window.getComputedStyle(element);
+  if (style.display === "none" || style.visibility === "hidden") return "";
+  return element.innerText.replace(/\s+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function uniqueElements(elements: HTMLElement[]): HTMLElement[] {
+  return [...new Set(elements)];
+}
+
+function dedupeNested(candidates: RawMessageCandidate[]): RawMessageCandidate[] {
+  return candidates.filter((candidate) => !candidates.some((other) => other !== candidate && candidate.element.contains(other.element)));
+}
