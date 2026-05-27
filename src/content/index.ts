@@ -185,9 +185,8 @@ function boundTemplate(session: LiteratureSession): string {
       <span>${countNodes(session.nodes)} 个原始提问</span>
     </section>
     <section class="drawer-actions" aria-label="Reading Trail Map 操作">
-      <button data-action="import-current" class="primary">同步问题</button>
-      <button data-action="deep-import-current" title="自动向上加载 DeepSeek 历史并导入">深度导入</button>
-      <button data-action="model-import-current" title="仅发送用户原始问题给 DeepSeek 做分类/精简">AI 分类</button>
+      <button data-action="deep-import-current" class="primary" title="自动向上加载 DeepSeek 已渲染/可加载的历史问题，用于补全当前预览">补全历史</button>
+      <button data-action="model-import-current" title="仅发送用户原始问题给 DeepSeek 做分类/精简，不发送回答内容">AI 分类</button>
       <button data-action="open-options">打开导图</button>
     </section>
     ${compactPreviewTemplate(session)}
@@ -204,16 +203,17 @@ function compactPreviewTemplate(session: LiteratureSession): string {
       </div>
       ${
         items.length === 0
-          ? "<p class='empty'>同步当前页后，这里只显示用户原始提问。</p>"
-          : items.map((node) => compactNodeTemplate(node)).join("")
+          ? "<p class='empty'>打开猫入口后会自动同步；这里只显示用户原始提问。</p>"
+          : items.map((node, index) => compactNodeTemplate(node, index)).join("")
       }
     </section>
   `;
 }
 
-function compactNodeTemplate(node: ReadingTrailNode): string {
+function compactNodeTemplate(node: ReadingTrailNode, index: number): string {
   return `
     <button class="preview-node" data-action="node-jump" data-node-id="${node.id}" title="回跳原始提问">
+      <span>${index + 1}</span>
       <strong>${escapeHtml(node.rawText)}</strong>
     </button>
   `;
@@ -257,6 +257,9 @@ function bind(root: ShadowRoot): void {
 async function handleAction(action: string, target: HTMLElement): Promise<void> {
   if (action === "toggle-drawer") {
     state.open = !state.open;
+    if (state.open && state.activeSessionId) {
+      await importCurrentPage(true, { model: false });
+    }
   } else if (action === "create-session") {
     await createAndBindSession();
   } else if (action === "import-current") {
@@ -531,7 +534,19 @@ function countNodes(nodes: ReadingTrailNode[]): number {
 }
 
 function questionNodes(nodes: ReadingTrailNode[]): ReadingTrailNode[] {
-  return nodes.filter((node) => !node.deleted && node.type === "question");
+  return nodes.filter((node) => !node.deleted && node.type === "question").sort(compareQuestionSourceOrder);
+}
+
+function compareQuestionSourceOrder(left: ReadingTrailNode, right: ReadingTrailNode): number {
+  const leftIndex = firstSourceMessageIndex(left);
+  const rightIndex = firstSourceMessageIndex(right);
+  if (leftIndex !== rightIndex) return leftIndex - rightIndex;
+  return left.createdAt.localeCompare(right.createdAt);
+}
+
+function firstSourceMessageIndex(node: ReadingTrailNode): number {
+  const indexes = node.sourceRefs.map((ref) => ref.locator.messageIndex).filter((index) => Number.isFinite(index));
+  return indexes.length > 0 ? Math.min(...indexes) : Number.MAX_SAFE_INTEGER;
 }
 
 function fallbackQuoteForNode(node: ReadingTrailNode): string {
@@ -620,14 +635,15 @@ function styles(): string {
       button { border: 1px solid #d6d0c4; background: #fff; color: #1f2937; border-radius: 8px; min-height: 32px; padding: 5px 10px; cursor: pointer; }
       button:disabled { opacity: .5; cursor: not-allowed; }
       .primary { background: #0f766e; color: #fff; border-color: #0f766e; }
-      .drawer-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 10px; padding-bottom: 8px; }
+      .drawer-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-top: 10px; padding-bottom: 8px; }
       .session-line { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; border-bottom: 1px solid rgba(226, 232, 240, .76); padding-top: 12px; padding-bottom: 10px; }
       .session-line span { grid-column: 2; }
       .star-btn { width: 32px; min-width: 32px; padding: 0; }
       .preview { padding: 10px 16px 16px; display: grid; gap: 8px; }
       .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #475569; }
       .preview-head span { color: #94a3b8; font-size: 12px; }
-      .preview-node { width: 100%; display: grid; text-align: left; background: rgba(255, 255, 255, .76); border-color: rgba(203, 213, 225, .78); }
+      .preview-node { width: 100%; display: grid; grid-template-columns: 22px 1fr; align-items: start; gap: 8px; text-align: left; background: rgba(255, 255, 255, .76); border-color: rgba(203, 213, 225, .78); }
+      .preview-node span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: #f1f5f9; color: #64748b; font-size: 11px; font-weight: 700; }
       .preview-node strong { font-size: 13px; font-weight: 650; line-height: 1.38; overflow-wrap: anywhere; }
       .history-mini { margin-top: 18px; display: grid; gap: 8px; }
       .history-mini button { text-align: left; display: flex; justify-content: space-between; gap: 8px; }

@@ -446,7 +446,7 @@ function dedupeByText(items: Array<{ element: HTMLElement; text: string }>): Arr
 function isLikelyOriginalQuestionText(text: string): boolean {
   const compact = text.replace(/\s+/g, " ").trim();
   if (compact.length < 4 || compact.length > 360) return false;
-  if (/^(DeepSeek|Reading Trail Map|AI\s*设置|同步问题|深度导入|AI 分类|打开导图|暂无)$/i.test(compact)) return false;
+  if (/^(DeepSeek|Reading Trail Map|AI\s*设置|同步问题|深度导入|补全历史|AI 分类|打开导图|暂无)$/i.test(compact)) return false;
   if (/[？?]/.test(compact)) return true;
   return /^(总结|翻译|解释|分析|比较|列出|分条目|帮我|请|什么是|为什么|如何|怎么|为了|给我)/.test(compact);
 }
