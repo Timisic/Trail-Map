@@ -9,7 +9,7 @@ export interface HistoryLoadProgress {
   reason?: HistoryStopReason;
 }
 
-export type HistoryStopReason = "top-reached" | "stable" | "max-rounds" | "target-found" | "no-scroll-target";
+export type HistoryStopReason = "top-reached" | "stable" | "max-rounds" | "target-found" | "no-scroll-target" | "cancelled";
 
 export interface HistoryScrollTarget {
   scrollTop: number;
@@ -27,6 +27,7 @@ export interface HistoryLoadOptions {
   extractTurns?: () => NormalizedTurn[];
   waitForIdle?: (waitMs: number, root: ParentNode) => Promise<void>;
   onProgress?: (progress: HistoryLoadProgress) => void;
+  signal?: AbortSignal;
 }
 
 export interface HistoryLoadResult {
@@ -49,10 +50,10 @@ interface ContinueState {
   atTop: boolean;
 }
 
-const DEFAULT_MAX_ROUNDS = 28;
+const DEFAULT_MAX_ROUNDS = 24;
 const DEFAULT_STABLE_ROUNDS = 2;
-const DEFAULT_WAIT_MS = 650;
-const MIN_SCROLL_STEP_PX = 520;
+const DEFAULT_WAIT_MS = 320;
+const MIN_SCROLL_STEP_PX = 900;
 
 export async function loadDeepSeekHistory(
   root: ParentNode = document,
@@ -70,29 +71,49 @@ export async function loadDeepSeekHistory(
   const originalScrollTop = target.scrollTop;
   let mergedTurns: NormalizedTurn[] = [];
   let rounds = 0;
-  let noNewRounds = 0;
   let reason: HistoryStopReason = "max-rounds";
 
   try {
-    for (let round = 1; round <= maxRounds; round += 1) {
-      rounds = round;
-      const beforeCount = mergedTurns.length;
-      mergedTurns = mergeTurnWindows(mergedTurns, extractTurnsForRound());
-      const newTurnCount = Math.max(0, mergedTurns.length - beforeCount);
-      noNewRounds = newTurnCount === 0 ? noNewRounds + 1 : 0;
+    const directions: Array<"up" | "down"> = ["up", "down"];
+    scanDirections:
+    for (const direction of directions) {
+      let noNewRounds = 0;
+      for (let directionRound = 1; directionRound <= maxRounds; directionRound += 1) {
+        if (options.signal?.aborted) {
+          reason = "cancelled";
+          options.onProgress?.({ round: rounds, turnCount: mergedTurns.length, newTurnCount: 0, scrollTop: target.scrollTop, reason });
+          break scanDirections;
+        }
+        rounds += 1;
+        const beforeCount = mergedTurns.length;
+        mergedTurns = mergeTurnWindows(mergedTurns, extractTurnsForRound());
+        const newTurnCount = Math.max(0, mergedTurns.length - beforeCount);
+        noNewRounds = newTurnCount === 0 ? noNewRounds + 1 : 0;
 
-      const atTop = target.scrollTop <= 2;
-      reason = stopReasonForHistoryLoad({ round, maxRounds, noNewRounds, stableRounds, atTop });
-      options.onProgress?.({ round, turnCount: mergedTurns.length, newTurnCount, scrollTop: target.scrollTop, reason });
-      if (reason !== "max-rounds") break;
+        const atEdge = direction === "up" ? target.scrollTop <= 2 : isAtBottom(target);
+        reason = directionStopReason({
+          round: directionRound,
+          maxRounds,
+          noNewRounds,
+          stableRounds,
+          atTop: direction === "up" ? atEdge : false
+        }, direction, atEdge);
+        options.onProgress?.({ round: rounds, turnCount: mergedTurns.length, newTurnCount, scrollTop: target.scrollTop, reason });
+        if (reason !== "max-rounds") break;
 
-      const nextTop = previousScrollTop(target);
-      if (nextTop === target.scrollTop && atTop) {
-        reason = "top-reached";
-        break;
+        const nextTop = direction === "up" ? previousScrollTop(target) : nextScrollTop(target);
+        if (nextTop === target.scrollTop && atEdge) {
+          reason = direction === "up" ? "top-reached" : "stable";
+          break;
+        }
+        target.setScrollTop(nextTop);
+        await waitForIdle(waitMs, root);
+        if (options.signal?.aborted) {
+          reason = "cancelled";
+          options.onProgress?.({ round: rounds, turnCount: mergedTurns.length, newTurnCount: 0, scrollTop: target.scrollTop, reason });
+          break scanDirections;
+        }
       }
-      target.setScrollTop(nextTop);
-      await waitForIdle(waitMs, root);
     }
   } finally {
     if (options.restoreScroll !== false) {
@@ -118,6 +139,7 @@ export async function seekDeepSeekLocator(root: ParentNode = document, options: 
   let rounds = 0;
 
   for (let round = 1; round <= maxRounds; round += 1) {
+    if (options.signal?.aborted) return { turns: normalizeMergedTurns(mergedTurns, url), rounds, reason: "cancelled" };
     rounds = round;
     const visibleTurns = extractTurnsForRound();
     if (options.tryJump()) {
@@ -135,6 +157,7 @@ export async function seekDeepSeekLocator(root: ParentNode = document, options: 
 
     target.setScrollTop(previousScrollTop(target));
     await waitForIdle(waitMs, root);
+    if (options.signal?.aborted) return { turns: normalizeMergedTurns(mergedTurns, url), rounds, reason: "cancelled" };
   }
 
   return { turns: normalizeMergedTurns(mergedTurns, url), rounds, reason: "max-rounds" };
@@ -144,6 +167,13 @@ export function stopReasonForHistoryLoad(state: ContinueState): HistoryStopReaso
   if (state.round >= state.maxRounds) return "max-rounds";
   if (state.noNewRounds >= state.stableRounds) return "stable";
   if (state.atTop && state.round > 1 && state.noNewRounds > 0) return "top-reached";
+  return "max-rounds";
+}
+
+function directionStopReason(state: ContinueState, direction: "up" | "down", atEdge: boolean): HistoryStopReason {
+  if (state.round >= state.maxRounds) return "max-rounds";
+  if (atEdge && state.round > 1 && state.noNewRounds > 0) return direction === "up" ? "top-reached" : "stable";
+  if (atEdge && state.noNewRounds >= state.stableRounds) return "stable";
   return "max-rounds";
 }
 
@@ -171,9 +201,19 @@ export function scoreScrollElement(element: Element): number {
   const htmlElement = element as HTMLElement;
   const overflow = Math.max(0, htmlElement.scrollHeight - htmlElement.clientHeight);
   const messageCount = htmlElement.querySelectorAll?.(messageSelector()).length ?? 0;
-  const tagScore = /^(main|section)$/i.test(element.tagName) ? 80 : 0;
-  const classScore = /chat|conversation|message|scroll|list/i.test(htmlElement.className) ? 40 : 0;
-  return overflow + messageCount * 120 + tagScore + classScore;
+  const tagScore = /^(html|body|main|section)$/i.test(element.tagName) ? 120 : 0;
+  const attrs = `${element.tagName} ${htmlElement.className ?? ""} ${htmlElement.getAttribute?.("role") ?? ""} ${htmlElement.getAttribute?.("aria-label") ?? ""}`;
+  const text = `${htmlElement.innerText ?? ""} ${htmlElement.textContent ?? ""}`;
+  const classScore = /chat|conversation|message|scroll|list/i.test(attrs) ? 40 : 0;
+  const pageScrollerBonus = /来自分享的对话|给 DeepSeek 发送消息|内容由 AI 生成/.test(text) ? 900 : 0;
+  const historySidebarPenalty = isDeepSeekLeftHistoryScrollElement(text, attrs) ? 12000 : 0;
+  return overflow + messageCount * 120 + tagScore + classScore + pageScrollerBonus - historySidebarPenalty;
+}
+
+function isDeepSeekLeftHistoryScrollElement(text: string, attrs: string): boolean {
+  const hasHistoryChrome = /开启新对话|昨天|7 天内|30 天内|202\d-\d{2}/.test(text);
+  const looksLikeHistory = /sidebar|history|conversation-history/i.test(attrs);
+  return hasHistoryChrome && looksLikeHistory;
 }
 
 export function locatorNeedsHistorySeek(locator: Partial<SourceLocator>, textQuote?: string, textAnchor?: TextAnchorSelector): boolean {
@@ -194,8 +234,21 @@ function normalizeMergedTurns(turns: NormalizedTurn[], url: string): NormalizedT
 }
 
 function previousScrollTop(target: Pick<HistoryScrollTarget, "scrollTop" | "clientHeight">): number {
-  const step = Math.max(MIN_SCROLL_STEP_PX, Math.round(target.clientHeight * 0.9));
+  const step = historyScrollStep(target);
   return Math.max(0, target.scrollTop - step);
+}
+
+function nextScrollTop(target: Pick<HistoryScrollTarget, "scrollTop" | "scrollHeight" | "clientHeight">): number {
+  const step = historyScrollStep(target);
+  return Math.min(Math.max(0, target.scrollHeight - target.clientHeight), target.scrollTop + step);
+}
+
+function historyScrollStep(target: Pick<HistoryScrollTarget, "clientHeight">): number {
+  return Math.max(MIN_SCROLL_STEP_PX, Math.round(target.clientHeight * 1.35));
+}
+
+function isAtBottom(target: Pick<HistoryScrollTarget, "scrollTop" | "scrollHeight" | "clientHeight">): boolean {
+  return target.scrollTop + target.clientHeight >= target.scrollHeight - 2;
 }
 
 function turnFingerprint(turn: NormalizedTurn): string {

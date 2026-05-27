@@ -24,6 +24,27 @@ describe("DeepSeek scroll target scoring", () => {
 
     expect(scoreScrollElement(chatContainer)).toBeGreaterThan(scoreScrollElement(genericWrapper));
   });
+
+  it("does not choose DeepSeek's left conversation-history sidebar as the history scroll target", () => {
+    const pageScroller = fakeElement({
+      tagName: "HTML",
+      className: "",
+      scrollHeight: 5200,
+      clientHeight: 900,
+      messageCount: 8,
+      text: "来自分享的对话 给 DeepSeek 发送消息 内容由 AI 生成"
+    });
+    const leftHistorySidebar = fakeElement({
+      tagName: "DIV",
+      className: "sidebar conversation-history",
+      scrollHeight: 12000,
+      clientHeight: 900,
+      messageCount: 0,
+      text: "开启新对话 昨天 7 天内 30 天内 2026-04 Codex 403 错误解决 用户询问Agent任务清晰度"
+    });
+
+    expect(scoreScrollElement(pageScroller)).toBeGreaterThan(scoreScrollElement(leftHistorySidebar));
+  });
 });
 
 describe("DeepSeek history load stopping", () => {
@@ -37,6 +58,48 @@ describe("DeepSeek history load stopping", () => {
 });
 
 describe("loadDeepSeekHistory", () => {
+  it("can be cancelled while scanning and returns the turns found so far", async () => {
+    const target = fakeTarget(1200, 3000, 600);
+    const controller = new AbortController();
+    let calls = 0;
+
+    const result = await loadDeepSeekHistory({} as ParentNode, "https://chat.deepseek.com/a/chat/s/test", {
+      scrollTarget: target,
+      maxRounds: 8,
+      waitForIdle: async () => {
+        controller.abort();
+      },
+      signal: controller.signal,
+      extractTurns: () => {
+        calls += 1;
+        return [turn("user", `question ${calls}`)];
+      }
+    });
+
+    expect(result.reason).toBe("cancelled");
+    expect(result.turns.map((item) => item.text)).toEqual(["question 1"]);
+    expect(target.scrollTop).toBe(1200);
+  });
+
+  it("collects both earlier and later DeepSeek right-rail windows from the current viewport", async () => {
+    const target = fakeTarget(600, 1800, 600);
+
+    const result = await loadDeepSeekHistory({} as ParentNode, "https://chat.deepseek.com/a/chat/s/test", {
+      scrollTarget: target,
+      maxRounds: 8,
+      stableRounds: 2,
+      waitForIdle: async () => undefined,
+      extractTurns: () => {
+        if (target.scrollTop < 300) return [turn("user", "old question"), turn("user", "middle question")];
+        if (target.scrollTop < 900) return [turn("user", "middle question")];
+        return [turn("user", "middle question"), turn("user", "new question")];
+      }
+    });
+
+    expect(result.turns.map((item) => item.text)).toEqual(["old question", "middle question", "new question"]);
+    expect(target.scrollTop).toBe(600);
+  });
+
   it("collects older turns without requiring manual scrolling and restores position", async () => {
     const target = fakeTarget(1200, 2000, 600);
     const windows = [
@@ -107,12 +170,18 @@ function fakeTarget(scrollTop: number, scrollHeight: number, clientHeight: numbe
   };
 }
 
-function fakeElement(options: { tagName: string; className: string; scrollHeight: number; clientHeight: number; messageCount: number }): Element {
+function fakeElement(options: { tagName: string; className: string; scrollHeight: number; clientHeight: number; messageCount: number; text?: string }): Element {
   return {
     tagName: options.tagName,
     className: options.className,
+    textContent: options.text ?? "",
+    innerText: options.text ?? "",
     scrollHeight: options.scrollHeight,
     clientHeight: options.clientHeight,
+    getAttribute(name: string) {
+      if (name === "class") return options.className;
+      return "";
+    },
     querySelectorAll: () => ({ length: options.messageCount })
   } as unknown as Element;
 }

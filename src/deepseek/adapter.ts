@@ -67,7 +67,7 @@ export function jumpToLocator(
   const precise = anchor ? highlightTextAnchor(target, anchor) ?? highlightTextAnchor(document.body, anchor) : undefined;
   const scrollTarget = precise ?? target;
   if (shouldScrollIntoView(scrollTarget.getBoundingClientRect(), viewportSize(), scrollBehavior)) {
-    scrollTarget.scrollIntoView({ block: "center", behavior: "smooth" });
+    scrollElementIntoViewWithOffset(scrollTarget);
   }
   scrollTarget.animate(
     [
@@ -111,6 +111,91 @@ function viewportSize(): { width: number; height: number } {
   return { width: window.innerWidth, height: window.innerHeight };
 }
 
+const SOURCE_JUMP_SCROLL_OFFSET = 72;
+const SOURCE_JUMP_SCROLL_DURATION_MS = 650;
+
+function scrollElementIntoViewWithOffset(target: HTMLElement): void {
+  const scrollContainer = findScrollableAncestor(target);
+  const containerIsWindow = scrollContainer === window;
+  const targetPosition = computeScrollTargetPosition(target, scrollContainer, containerIsWindow);
+  smoothScrollTo(scrollContainer, targetPosition);
+}
+
+function findScrollableAncestor(target: HTMLElement): HTMLElement | Window {
+  let parent = target.parentElement;
+  while (parent && parent !== document.documentElement && parent !== document.body) {
+    const style = window.getComputedStyle(parent);
+    const canScroll = /(auto|scroll)/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight;
+    if (canScroll) return parent;
+    parent = parent.parentElement;
+  }
+  return window;
+}
+
+function computeScrollTargetPosition(target: HTMLElement, scrollContainer: HTMLElement | Window, containerIsWindow: boolean): number {
+  const rect = target.getBoundingClientRect();
+  const containerRect = containerIsWindow ? undefined : (scrollContainer as HTMLElement).getBoundingClientRect();
+  const currentScroll = containerIsWindow ? window.scrollY : (scrollContainer as HTMLElement).scrollTop;
+  const rawPosition = containerIsWindow ? rect.top + window.scrollY : rect.top + currentScroll - (containerRect?.top ?? 0);
+  return Math.max(0, rawPosition - SOURCE_JUMP_SCROLL_OFFSET);
+}
+
+function smoothScrollTo(scrollContainer: HTMLElement | Window, targetPosition: number): void {
+  const containerIsWindow = scrollContainer === window;
+  const getScroll = () => (containerIsWindow ? window.scrollY : (scrollContainer as HTMLElement).scrollTop);
+  const setScroll = (top: number) => {
+    if (containerIsWindow) {
+      window.scrollTo({ top });
+    } else {
+      (scrollContainer as HTMLElement).scrollTop = top;
+    }
+  };
+  if (prefersReducedMotion() || typeof window.requestAnimationFrame !== "function") {
+    setScroll(targetPosition);
+    return;
+  }
+  const start = getScroll();
+  const distance = targetPosition - start;
+  if (Math.abs(distance) < 1) {
+    setScroll(targetPosition);
+    return;
+  }
+  const cancelEvents: Array<keyof WindowEventMap> = ["wheel", "touchstart", "mousedown", "keydown"];
+  let cancelled = false;
+  const cleanup = () => cancelEvents.forEach((event) => window.removeEventListener(event, cancel, true));
+  const cancel = () => {
+    cancelled = true;
+    cleanup();
+  };
+  cancelEvents.forEach((event) => window.addEventListener(event, cancel, { passive: true, capture: true }));
+  const startTime = now();
+  const step = () => {
+    if (cancelled) return;
+    const progress = Math.min(1, (now() - startTime) / SOURCE_JUMP_SCROLL_DURATION_MS);
+    const eased = 1 - (1 - progress) ** 3;
+    setScroll(start + distance * eased);
+    if (progress < 1) {
+      window.requestAnimationFrame(step);
+    } else {
+      setScroll(targetPosition);
+      cleanup();
+    }
+  };
+  window.requestAnimationFrame(step);
+}
+
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  } catch {
+    return false;
+  }
+}
+
+function now(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+
 function canonicalDeepSeekConversationPath(pathname: string): string | undefined {
   const match = pathname.match(/\/(?:a\/)?chat\/s\/([^/?#]+)/i);
   return match ? `/chat/s/${match[1]}` : undefined;
@@ -124,16 +209,17 @@ function canonicalDeepSeekConversationPathFromUrl(value: string): string | undef
   }
 }
 
-function findLocatorTarget(selector?: string, textQuote?: string, messageIndex?: number): HTMLElement | undefined {
+export function findLocatorTarget(selector?: string, textQuote?: string, messageIndex?: number): HTMLElement | undefined {
   const quote = textQuote?.replace(/\s+/g, " ").trim();
   if (selector) {
     const selected = document.querySelector<HTMLElement>(selector);
     if (selected && quote && isInsideQuestionNavigation(selected)) {
       const visibleQuestion = findSmallestTextMatch(document, quote, { excludeQuestionNavigation: true });
       if (visibleQuestion) return visibleQuestion;
+    } else if (selected) {
+      const matched = quote ? findSmallestTextMatch(selected, quote) : selected;
+      if (matched) return matched;
     }
-    const matched = selected && quote ? findSmallestTextMatch(selected, quote) : selected;
-    if (matched) return matched;
   }
   if (typeof messageIndex === "number") {
     const selected = document.querySelector<HTMLElement>(`[data-tree-mvp-message-index="${messageIndex}"]`);
@@ -145,7 +231,7 @@ function findLocatorTarget(selector?: string, textQuote?: string, messageIndex?:
     if (nearbyMatch) return nearbyMatch;
   }
   if (!quote) return undefined;
-  return findSmallestTextMatch(document, quote, { excludeQuestionNavigation: true }) ?? findSmallestTextMatch(document, quote);
+  return findSmallestTextMatch(document, quote, { excludeQuestionNavigation: true });
 }
 
 function findSmallestTextMatch(root: ParentNode, quote: string, options: { excludeQuestionNavigation?: boolean } = {}): HTMLElement | undefined {
@@ -301,23 +387,91 @@ function removePreviousHighlights(): void {
 }
 
 function findMessageCandidates(root: ParentNode): RawMessageCandidate[] {
+  const structuredCandidates = findStructuredConversationCandidates(root);
   const navigationQuestions = findDeepSeekQuestionNavigationCandidates(root);
+
+  if (hasReliableConversationTurns(structuredCandidates)) {
+    if (shouldUseNavigationAsMissingTurnIndex(navigationQuestions, structuredCandidates)) return navigationQuestions;
+    return structuredCandidates;
+  }
+
   if (navigationQuestions.length >= 2) return navigationQuestions;
 
+  if (structuredCandidates.length >= 2) return structuredCandidates;
+  return fallbackCandidates(root);
+}
+
+function findStructuredConversationCandidates(root: ParentNode): RawMessageCandidate[] {
+  const searchRoot = chooseConversationRoot(root);
   const selectors = [
     "[data-message-author-role]",
     "[data-testid*='conversation-turn']",
+    "[data-testid*='message']",
     "[class*='message']",
     "[class*='chat'] article",
     "article"
   ];
-  const elements = uniqueElements(selectors.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]));
+  const elements = uniqueElements(selectors.flatMap((selector) => [...searchRoot.querySelectorAll<HTMLElement>(selector)]));
   const candidates = elements
-    .map((element) => toCandidate(element))
+    .filter((element) => !isProviderChromeElement(element))
+    .map((element) => toStructuredCandidate(element))
     .filter((candidate): candidate is RawMessageCandidate => Boolean(candidate && candidate.text.length >= 2));
 
-  if (candidates.length >= 2) return dedupeNested(candidates);
-  return fallbackCandidates(root);
+  return dedupeNested(candidates);
+}
+
+function chooseConversationRoot(root: ParentNode): ParentNode {
+  const containerSelectors = [
+    "main",
+    "[role='main']",
+    "[class*='chat']",
+    "[class*='conversation']",
+    "[class*='message']",
+    "section",
+    "div"
+  ];
+  const containers = uniqueElements(containerSelectors.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]));
+  const best = containers
+    .map((container) => ({ container, score: scoreConversationRoot(container) }))
+    .filter((candidate) => candidate.score > 0)
+    .sort((left, right) => right.score - left.score)[0]?.container;
+  return best ?? root;
+}
+
+function scoreConversationRoot(container: HTMLElement): number {
+  const text = visibleText(container);
+  const attrs = elementAttrs(container);
+  const turnCount = container.querySelectorAll<HTMLElement>(
+    "[data-message-author-role], [data-testid*='conversation-turn'], [data-testid*='message'], [class*='message'], article"
+  ).length;
+  if (turnCount === 0) return 0;
+  const userSignalCount = container.querySelectorAll<HTMLElement>(
+    "[data-message-author-role='user'], [class*='user'], [class*='human'], [aria-label*='user'], [aria-label*='用户']"
+  ).length;
+  const rootBonus = /^(MAIN|SECTION)$/i.test(container.tagName) || /main|chat|conversation|message/i.test(attrs) ? 260 : 0;
+  const rightRailPenalty = isDeepSeekNativeQuestionRail(container, text, attrs) ? 2400 : 0;
+  const historyPenalty = isDeepSeekHistorySidebar(container, text, attrs) ? 3200 : 0;
+  const pluginPenalty = /Reading Trail Map|补全历史|AI 分类|打开导图/.test(text) ? 3000 : 0;
+  return turnCount * 140 + userSignalCount * 360 + rootBonus - rightRailPenalty - historyPenalty - pluginPenalty;
+}
+
+function hasReliableConversationTurns(candidates: RawMessageCandidate[]): boolean {
+  const userTurns = candidates.filter((candidate) => candidate.role === "user" && isLikelyOriginalQuestionText(candidate.text, true));
+  const explicitTurns = candidates.filter((candidate) => candidate.role === "user" || candidate.role === "assistant");
+  return userTurns.length >= 1 && explicitTurns.length >= Math.max(1, Math.floor(candidates.length * 0.5));
+}
+
+function shouldUseNavigationAsMissingTurnIndex(navigationQuestions: RawMessageCandidate[], structuredCandidates: RawMessageCandidate[]): boolean {
+  if (navigationQuestions.length < 2) return false;
+  const structuredUserKeys = new Set(
+    structuredCandidates
+      .filter((candidate) => candidate.role === "user")
+      .map((candidate) => normalizeQuestionNavText(candidate.text))
+      .filter(Boolean)
+  );
+  if (navigationQuestions.length <= structuredUserKeys.size) return false;
+  const overlapCount = navigationQuestions.filter((candidate) => structuredUserKeys.has(normalizeQuestionNavText(candidate.text))).length;
+  return structuredUserKeys.size <= 1 || overlapCount > 0;
 }
 
 function findDeepSeekQuestionNavigationCandidates(root: ParentNode): RawMessageCandidate[] {
@@ -399,16 +553,30 @@ function isInsideQuestionNavigation(element: HTMLElement): boolean {
   return Boolean(element.closest?.("[data-tree-mvp-question-nav-root], [data-tree-mvp-question-nav-item]"));
 }
 
+function isProviderChromeElement(element: HTMLElement): boolean {
+  if (element.closest?.("#tree-mvp-root, [data-tree-mvp-question-nav-root], [data-tree-mvp-question-nav-item]")) return true;
+  const text = visibleText(element);
+  const attrs = elementAttrs(element);
+  return isDeepSeekHistorySidebar(element, text, attrs) || isDeepSeekNativeQuestionRail(element, text, attrs);
+}
+
+function elementAttrs(element: HTMLElement): string {
+  return `${element.tagName} ${element.getAttribute("data-message-author-role") ?? ""} ${element.getAttribute("data-testid") ?? ""} ${element.getAttribute("class") ?? ""} ${element.getAttribute("role") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
+}
+
 function questionNavigationItems(container: HTMLElement): Array<{ element: HTMLElement; text: string }> {
+  const text = visibleText(container);
+  const attrs = `${container.tagName} ${container.getAttribute("class") ?? ""} ${container.getAttribute("role") ?? ""} ${container.getAttribute("aria-label") ?? ""}`;
+  const trustNativeRail = isDeepSeekNativeQuestionRail(container, text, attrs);
   const items = uniqueElements([...container.querySelectorAll<HTMLElement>("button, a, li, div, span, p")]);
   const candidates = items
     .map((element) => ({ element, text: cleanDeepSeekUserQuestionText(visibleText(element)) }))
-    .filter((item) => isQuestionNavigationLeaf(item.element, item.text));
+    .filter((item) => isQuestionNavigationLeaf(item.element, item.text, { trustNativeRail }));
   return candidates;
 }
 
-function isQuestionNavigationLeaf(element: HTMLElement, text: string): boolean {
-  if (!isLikelyOriginalQuestionText(text)) return false;
+function isQuestionNavigationLeaf(element: HTMLElement, text: string, options: { trustNativeRail?: boolean } = {}): boolean {
+  if (!isLikelyOriginalQuestionText(text, options.trustNativeRail)) return false;
   const childTexts = [...element.querySelectorAll<HTMLElement>("button, a, li, div, span, p")]
     .map((child) => cleanDeepSeekUserQuestionText(visibleText(child)))
     .filter(Boolean);
@@ -421,14 +589,40 @@ function scoreQuestionNavigationContainer(container: HTMLElement): number {
   if (uniqueQuestionCount < 2) return 0;
   const text = visibleText(container);
   const attrs = `${container.tagName} ${container.getAttribute("class") ?? ""} ${container.getAttribute("role") ?? ""} ${container.getAttribute("aria-label") ?? ""}`;
-  const noisyNavigationPenalty = /开启新对话|昨天|7 天内|30 天内|内容由 AI 生成|给 DeepSeek 发送消息/.test(text) ? 700 : 0;
+  const noisyNavigationPenalty = /内容由 AI 生成|给 DeepSeek 发送消息/.test(text) ? 700 : 0;
+  const historySidebarPenalty = isDeepSeekHistorySidebar(container, text, attrs) ? 3600 : 0;
   const chatContentPenalty = /message|chat|markdown|prose|answer|assistant|main/i.test(attrs) ? 720 : 0;
   const nestedAnswerPenalty = items.some((item) => /^\d+[.、]\s*为什么|^\d+[.、]\s*什么|^能否|^总结$/.test(item.text)) ? 260 : 0;
   const longParagraphPenalty = Math.floor(text.length / 700) * 180;
   const rect = typeof container.getBoundingClientRect === "function" ? container.getBoundingClientRect() : undefined;
   const rightRailBonus = rect && window.innerWidth > 0 && rect.left > window.innerWidth * 0.58 ? 1400 : 0;
   const semanticNavBonus = /aside|nav|toc|anchor|outline|catalog|context|side|right|navigation/i.test(attrs) ? 420 : 0;
-  return uniqueQuestionCount * 120 + rightRailBonus + semanticNavBonus - noisyNavigationPenalty - chatContentPenalty - nestedAnswerPenalty - longParagraphPenalty;
+  return (
+    uniqueQuestionCount * 120 +
+    rightRailBonus +
+    semanticNavBonus -
+    noisyNavigationPenalty -
+    historySidebarPenalty -
+    chatContentPenalty -
+    nestedAnswerPenalty -
+    longParagraphPenalty
+  );
+}
+
+function isDeepSeekHistorySidebar(container: HTMLElement, text: string, attrs: string): boolean {
+  const rect = typeof container.getBoundingClientRect === "function" ? container.getBoundingClientRect() : undefined;
+  const isLeftColumn = rect && window.innerWidth > 0 ? rect.left < window.innerWidth * 0.35 : false;
+  const hasHistoryChrome = /开启新对话|昨天|7 天内|30 天内|202\d-\d{2}/.test(text);
+  const looksLikeSidebar = /sidebar|history|conversation|side/i.test(attrs);
+  return Boolean(hasHistoryChrome && (isLeftColumn || looksLikeSidebar));
+}
+
+function isDeepSeekNativeQuestionRail(container: HTMLElement, text: string, attrs: string): boolean {
+  if (/Reading Trail Map|补全历史|AI 分类|打开导图|星标文献/.test(text)) return false;
+  const rect = typeof container.getBoundingClientRect === "function" ? container.getBoundingClientRect() : undefined;
+  const isRightColumn = rect && window.innerWidth > 0 ? rect.left > window.innerWidth * 0.58 : false;
+  const looksLikeNavigation = /aside|nav|toc|anchor|outline|catalog|context|side|right|navigation/i.test(attrs);
+  return Boolean((isRightColumn || looksLikeNavigation) && !isDeepSeekHistorySidebar(container, text, attrs));
 }
 
 function dedupeByText(items: Array<{ element: HTMLElement; text: string }>): Array<{ element: HTMLElement; text: string }> {
@@ -443,28 +637,40 @@ function dedupeByText(items: Array<{ element: HTMLElement; text: string }>): Arr
   return result;
 }
 
-function isLikelyOriginalQuestionText(text: string): boolean {
+function isLikelyOriginalQuestionText(text: string, trustNativeRail = false): boolean {
   const compact = text.replace(/\s+/g, " ").trim();
-  if (compact.length < 4 || compact.length > 360) return false;
+  const maxLength = trustNativeRail ? 1200 : 360;
+  if (compact.length < 4 || compact.length > maxLength) return false;
   if (/^(DeepSeek|Reading Trail Map|AI\s*设置|同步问题|深度导入|补全历史|AI 分类|打开导图|暂无)$/i.test(compact)) return false;
-  if (/[？?]/.test(compact)) return true;
-  return /^(总结|翻译|解释|分析|比较|列出|分条目|帮我|请|什么是|为什么|如何|怎么|为了|给我)/.test(compact);
+  if (trustNativeRail && compact.length <= 120) return true;
+  return hasQuestionIntent(compact);
+}
+
+function hasQuestionIntent(text: string): boolean {
+  if (/[？?]/.test(text)) return true;
+  if (/^(总结|翻译|解释|分析|比较|列出|分条目|帮我|请|什么是|为什么|如何|怎么|为了|给我|简要|概括|提炼|改写|将上述)/.test(text)) return true;
+  return /(?:请|帮我|给我|将上述|总结|翻译|解释|分析|比较|列出|概括|提炼|改写).{0,80}$/.test(text);
 }
 
 function normalizeQuestionNavText(text: string): string {
   return text.replace(/\s+/g, " ").replace(/[。.!！]+$/g, "").trim().toLowerCase();
 }
 
-function toCandidate(element: HTMLElement): RawMessageCandidate | undefined {
+function toStructuredCandidate(element: HTMLElement): RawMessageCandidate | undefined {
   const text = cleanDeepSeekUserQuestionText(visibleText(element));
   if (!text) return undefined;
   const role = inferRole(element, text);
-  if (role === "unknown" && text.length > 1200) return undefined;
+  if (role === "assistant") return { element, role, text };
+  if (role === "user") {
+    if (!isLikelyOriginalQuestionText(text, true)) return undefined;
+    return { element, role, text };
+  }
+  if (text.length > 1200 || !isLikelyOriginalQuestionText(text)) return undefined;
   return { element, role, text };
 }
 
 function inferRole(element: HTMLElement, text: string): ConversationRole {
-  const attrs = `${element.getAttribute("data-message-author-role") ?? ""} ${element.getAttribute("class") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
+  const attrs = elementAttrs(element);
   if (/user|human|用户|我/.test(attrs)) return "user";
   if (/assistant|ai|deepseek|bot|回答|助手/.test(attrs)) return "assistant";
   if (/^(我|用户|User)[:：]/i.test(text)) return "user";
@@ -474,11 +680,12 @@ function inferRole(element: HTMLElement, text: string): ConversationRole {
 
 function fallbackCandidates(root: ParentNode): RawMessageCandidate[] {
   const textBlocks = [...root.querySelectorAll<HTMLElement>("main p, main li, main pre, main table")]
-    .map((element) => ({ element, text: cleanDeepSeekUserQuestionText(visibleText(element)) }))
-    .filter((item) => item.text.length > 12 && item.text.length < 3000);
+    .map((element) => ({ element, text: cleanDeepSeekUserQuestionText(visibleText(element)), role: inferRole(element, visibleText(element)) }))
+    .filter((item) => item.text.length > 12 && item.text.length < 3000)
+    .filter((item) => item.role !== "user" || isLikelyOriginalQuestionText(item.text, true));
   return textBlocks.map((item, index) => ({
     element: item.element,
-    role: index % 2 === 0 ? "user" : "assistant",
+    role: item.role === "unknown" ? (index % 2 === 0 ? "user" : "assistant") : item.role,
     text: item.text
   }));
 }

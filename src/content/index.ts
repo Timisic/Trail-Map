@@ -27,6 +27,8 @@ interface ContentState {
   lastImportFingerprint?: string;
   lastModelFingerprint?: string;
   autoImportTimer?: number;
+  deepImporting: boolean;
+  importAbortController?: AbortController;
 }
 
 const state: ContentState = {
@@ -36,7 +38,8 @@ const state: ContentState = {
   noticeAccepted: false,
   listening: false,
   lastMessage: "未绑定",
-  importing: false
+  importing: false,
+  deepImporting: false
 };
 
 void bootstrap();
@@ -45,7 +48,7 @@ chrome.runtime.onMessage.addListener((message: { type?: string; payload?: { sele
   if (message?.type !== "TREE_MVP_JUMP_TO_LOCATOR") return false;
   void jumpToIncomingLocator(message.payload)
     .then((ok) => {
-      setStatusMessage(ok ? "已回跳到来源消息" : "未找到来源位置，可尝试先深度导入历史");
+      setStatusMessage(ok ? "已回跳到来源问题" : "未找到来源位置，可尝试先补全历史");
       sendResponse({ ok });
     })
     .catch((error: unknown) => {
@@ -178,6 +181,10 @@ function onboardingTemplate(): string {
 }
 
 function boundTemplate(session: LiteratureSession): string {
+  const deepImportLabel = state.deepImporting ? "暂停补全" : "补全历史";
+  const deepImportTitle = state.deepImporting
+    ? "暂停当前补全历史扫描，保留已经发现的问题"
+    : "自动扫描 DeepSeek 上下文中已渲染/可加载的历史问题，用于补全当前预览";
   return `
     <section class="session-line">
       <button data-action="toggle-session-star" class="star-btn" title="星标文献" aria-label="星标文献">${session.starred ? "★" : "☆"}</button>
@@ -185,8 +192,8 @@ function boundTemplate(session: LiteratureSession): string {
       <span>${countNodes(session.nodes)} 个原始提问</span>
     </section>
     <section class="drawer-actions" aria-label="Reading Trail Map 操作">
-      <button data-action="deep-import-current" class="primary" title="自动向上加载 DeepSeek 已渲染/可加载的历史问题，用于补全当前预览">补全历史</button>
-      <button data-action="model-import-current" title="仅发送用户原始问题给 DeepSeek 做分类/精简，不发送回答内容">AI 分类</button>
+      <button data-action="deep-import-current" class="${state.deepImporting ? "danger" : "primary"}" title="${deepImportTitle}">${deepImportLabel}</button>
+      <button data-action="model-import-current" title="仅发送用户原始问题给 DeepSeek 做分类/精简，不发送回答内容" ${state.importing ? "disabled" : ""}>AI 分类</button>
       <button data-action="open-options">打开导图</button>
     </section>
     ${compactPreviewTemplate(session)}
@@ -265,6 +272,12 @@ async function handleAction(action: string, target: HTMLElement): Promise<void> 
   } else if (action === "import-current") {
     await importCurrentPage(true, { model: false });
   } else if (action === "deep-import-current") {
+    if (state.deepImporting) {
+      state.importAbortController?.abort();
+      setStatusMessage("正在暂停补全历史，已发现的问题会保留...");
+      render();
+      return;
+    }
     await importCurrentPage(true, { deep: true, model: false });
   } else if (action === "model-import-current") {
     await importCurrentPage(true, { model: true });
@@ -307,22 +320,32 @@ async function importCurrentPage(showMessage: boolean, options: { deep?: boolean
   const session = getActiveSession();
   if (!session) return;
   state.importing = true;
+  let historyReason: Awaited<ReturnType<typeof loadDeepSeekHistory>>["reason"] | undefined;
+  if (options.deep) {
+    state.deepImporting = true;
+    state.importAbortController = new AbortController();
+  }
   if (showMessage) {
-    state.lastMessage = options.deep ? "深度导入中：正在向上加载历史..." : options.model ? "AI 分类/精简中..." : "本地导入中...";
+    state.lastMessage = options.deep ? "补全历史中：正在向上加载历史..." : options.model ? "AI 分类/精简中..." : "本地导入中...";
     render();
   }
   try {
     const conversationId = getDeepSeekConversationId();
     const source = currentSourceForSession(session, conversationId);
-    const turns = options.deep
-      ? (
-          await loadDeepSeekHistory(document, window.location.href, {
-            onProgress(progress) {
-              setStatusMessage(`深度导入中：第 ${progress.round} 轮，已发现 ${progress.turnCount} 条消息`);
-            }
-          })
-        ).turns
-      : extractDeepSeekTurns(document, window.location.href);
+    const historyResult = options.deep
+      ? await loadDeepSeekHistory(document, window.location.href, {
+          signal: state.importAbortController?.signal,
+          onProgress(progress) {
+            setStatusMessage(
+              progress.reason === "cancelled"
+                ? `已暂停补全历史：已发现 ${progress.turnCount} 条消息`
+                : `补全历史中：第 ${progress.round} 轮，已发现 ${progress.turnCount} 条消息`
+            );
+          }
+        })
+      : undefined;
+    historyReason = historyResult?.reason;
+    const turns = historyResult?.turns ?? extractDeepSeekTurns(document, window.location.href);
     const fingerprint = conversationFingerprint(session.id, turns);
     const modelFingerprint = questionFingerprint(session.id, turns);
     if (!showMessage && !options.deep && !options.model && state.lastImportFingerprint === fingerprint) {
@@ -350,11 +373,15 @@ async function importCurrentPage(showMessage: boolean, options: { deep?: boolean
     state.lastImportFingerprint = fingerprint;
     if (modelResponse.usedModel) state.lastModelFingerprint = modelFingerprint;
     state.lastMessage = showMessage
-      ? importStatusMessage(modelResponse, turns.length, result.addedNodeIds.length, result.mergedNodeIds.length, options.deep, options.model)
+      ? historyReason === "cancelled"
+        ? `已暂停补全历史：${turns.length} 条消息，新增 ${result.addedNodeIds.length} 个节点，刷新 ${result.mergedNodeIds.length} 个来源`
+        : importStatusMessage(modelResponse, turns.length, result.addedNodeIds.length, result.mergedNodeIds.length, options.deep, options.model)
       : state.lastMessage;
-    if (!showMessage && state.open) render();
   } finally {
     state.importing = false;
+    state.deepImporting = false;
+    state.importAbortController = undefined;
+    if (state.open) render();
   }
 }
 
@@ -380,9 +407,9 @@ function importStatusMessage(
   deep = false,
   modelRequested = false
 ): string {
-  const prefix = deep ? "深度导入完成" : "本地规则已生成";
+  const prefix = deep ? "补全历史完成" : "本地规则已生成";
   if (modelResponse.usedModel) {
-    return `${deep ? "深度导入完成，" : ""}AI 已分类/精简：${turnCount} 条消息，更新 ${modelResponse.nodes.length} 个问题${usageSuffix(modelResponse.usage)}`;
+    return `${deep ? "补全历史完成，" : ""}AI 已分类/精简：${turnCount} 条消息，更新 ${modelResponse.nodes.length} 个问题${usageSuffix(modelResponse.usage)}`;
   }
   const suffix = modelResponse.error ? `（${modelResponse.error}）` : "";
   if (modelRequested) return `本地规则已生成：${turnCount} 条消息，新增 ${addedNodeCount} 个节点，刷新 ${refreshedNodeCount} 个来源；AI 未使用${suffix}`;
@@ -439,7 +466,7 @@ async function handleNodeAction(action: string, nodeId: string): Promise<boolean
     const refs = node ? rankSourceRefs(node.sourceRefs, locatorMatchesCurrentConversation) : [];
     ensurePageLocatorsIndexed();
     const ok = await jumpToAnyRef(refs, node);
-    setStatusMessage(ok ? "已回跳到来源问题" : "未找到来源位置，请先深度导入历史后再试");
+    setStatusMessage(ok ? "已回跳到来源问题" : "未找到来源位置，请先补全历史后再试");
     return false;
   }
   return true;
@@ -479,7 +506,7 @@ async function jumpToIncomingLocator(payload?: {
   }
   const direct = jumpToLocator(payload?.selector, payload?.textQuote, payload?.textAnchor, payload?.scrollBehavior, payload?.messageIndex);
   if (direct) return true;
-  setStatusMessage("目标历史未加载；请点击“深度导入历史”后再回跳");
+  setStatusMessage("目标历史未加载；请点击“补全历史”后再回跳");
   return false;
 }
 
@@ -534,19 +561,7 @@ function countNodes(nodes: ReadingTrailNode[]): number {
 }
 
 function questionNodes(nodes: ReadingTrailNode[]): ReadingTrailNode[] {
-  return nodes.filter((node) => !node.deleted && node.type === "question").sort(compareQuestionSourceOrder);
-}
-
-function compareQuestionSourceOrder(left: ReadingTrailNode, right: ReadingTrailNode): number {
-  const leftIndex = firstSourceMessageIndex(left);
-  const rightIndex = firstSourceMessageIndex(right);
-  if (leftIndex !== rightIndex) return leftIndex - rightIndex;
-  return left.createdAt.localeCompare(right.createdAt);
-}
-
-function firstSourceMessageIndex(node: ReadingTrailNode): number {
-  const indexes = node.sourceRefs.map((ref) => ref.locator.messageIndex).filter((index) => Number.isFinite(index));
-  return indexes.length > 0 ? Math.min(...indexes) : Number.MAX_SAFE_INTEGER;
+  return nodes.filter((node) => !node.deleted && node.type === "question");
 }
 
 function fallbackQuoteForNode(node: ReadingTrailNode): string {
@@ -635,6 +650,7 @@ function styles(): string {
       button { border: 1px solid #d6d0c4; background: #fff; color: #1f2937; border-radius: 8px; min-height: 32px; padding: 5px 10px; cursor: pointer; }
       button:disabled { opacity: .5; cursor: not-allowed; }
       .primary { background: #0f766e; color: #fff; border-color: #0f766e; }
+      .danger { background: #dc2626; color: #fff; border-color: #dc2626; }
       .drawer-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-top: 10px; padding-bottom: 8px; }
       .session-line { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; border-bottom: 1px solid rgba(226, 232, 240, .76); padding-top: 12px; padding-bottom: 10px; }
       .session-line span { grid-column: 2; }

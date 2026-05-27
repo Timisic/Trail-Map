@@ -9,7 +9,8 @@ export function generateReadingTrailMap(
 ): MapGenerationResult {
   const normalizedTurns = normalizeConversationRoles(turns);
   const userTurns = normalizedTurns.filter((turn) => turn.role === "user" && turn.text.trim());
-  const nextNodes = session.nodes.map(cloneNode).filter((node) => shouldKeepExistingNode(node, source, userTurns));
+  const partialShareQuestionWindow = isPartialShareQuestionWindow(session, source, userTurns);
+  const nextNodes = session.nodes.map(cloneNode).filter((node) => shouldKeepExistingNode(node, source, userTurns, partialShareQuestionWindow));
   const addedNodeIds: string[] = [];
   const mergedNodeIds: string[] = [];
   const needsConfirmationNodeIds: string[] = [];
@@ -44,7 +45,86 @@ export function generateReadingTrailMap(
     addedNodeIds.push(node.id);
   }
 
-  return { nodes: nextNodes, addedNodeIds, mergedNodeIds, needsConfirmationNodeIds };
+  return {
+    nodes: partialShareQuestionWindow
+      ? orderNodesByExistingSequence(session.nodes, nextNodes, userTurns)
+      : orderNodesByCurrentUserTurns(nextNodes, userTurns),
+    addedNodeIds,
+    mergedNodeIds,
+    needsConfirmationNodeIds
+  };
+}
+
+function isPartialShareQuestionWindow(session: LiteratureSession, source: DeepSeekSource, userTurns: NormalizedTurn[]): boolean {
+  if (!isSharePageSource(source) || userTurns.length === 0) return false;
+  const existingQuestions = session.nodes.filter((node) => isCurrentConversationQuestion(node, source));
+  if (existingQuestions.length === 0) return false;
+  const hasMissingExisting = existingQuestions.some((node) => !userTurns.some((turn) => nodeMatchesTurn(node, turn)));
+  const hasIncomingNew = userTurns.some((turn) => !existingQuestions.some((node) => nodeMatchesTurn(node, turn)));
+  return hasMissingExisting || (hasIncomingNew && existingQuestions.length >= userTurns.length);
+}
+
+function isCurrentConversationQuestion(node: ReadingTrailNode, source: DeepSeekSource): boolean {
+  if (node.type !== "question" || node.deleted) return false;
+  return node.sourceRefs.some((ref) => ref.sourceId === source.id || ref.locator.conversationId === source.conversationId);
+}
+
+function orderNodesByExistingSequence(previousNodes: ReadingTrailNode[], nodes: ReadingTrailNode[], userTurns: NormalizedTurn[]): ReadingTrailNode[] {
+  const currentWindowNodes = currentWindowQuestionNodes(nodes, userTurns);
+  const hasOverlap = currentWindowNodes.some((currentNode) => previousNodes.some((previousNode) => previousNode.id === currentNode.id));
+  const ordered = previousNodes.map((previousNode) => nodes.find((node) => node.id === previousNode.id)).filter((node): node is ReadingTrailNode => Boolean(node));
+  let cursor = hasOverlap ? 0 : ordered.length;
+
+  for (const currentNode of currentWindowNodes) {
+    const existingIndex = ordered.findIndex((node) => node.id === currentNode.id);
+    if (existingIndex >= 0) {
+      cursor = existingIndex + 1;
+      continue;
+    }
+    ordered.splice(cursor, 0, currentNode);
+    cursor += 1;
+  }
+
+  const orderedIds = new Set(ordered.map((node) => node.id));
+  return [...ordered, ...nodes.filter((node) => !orderedIds.has(node.id))];
+}
+
+function orderNodesByCurrentUserTurns(nodes: ReadingTrailNode[], userTurns: NormalizedTurn[]): ReadingTrailNode[] {
+  if (userTurns.length === 0) return nodes;
+  const remaining = [...nodes];
+  const ordered: ReadingTrailNode[] = [];
+
+  for (const turn of userTurns) {
+    for (let index = 0; index < remaining.length; ) {
+      const node = remaining[index];
+      if (nodeMatchesTurn(node, turn)) {
+        ordered.push(node);
+        remaining.splice(index, 1);
+        continue;
+      }
+      index += 1;
+    }
+  }
+
+  return [...ordered, ...remaining];
+}
+
+function currentWindowQuestionNodes(nodes: ReadingTrailNode[], userTurns: NormalizedTurn[]): ReadingTrailNode[] {
+  const remaining = [...nodes];
+  const ordered: ReadingTrailNode[] = [];
+  for (const turn of userTurns) {
+    const index = remaining.findIndex((node) => nodeMatchesTurn(node, turn));
+    if (index < 0) continue;
+    ordered.push(remaining[index]);
+    remaining.splice(index, 1);
+  }
+  return ordered;
+}
+
+function nodeMatchesTurn(node: ReadingTrailNode, turn: NormalizedTurn): boolean {
+  if (node.type !== "question" || node.deleted) return false;
+  if (node.sourceRefs.some((ref) => ref.turnId === turn.id)) return true;
+  return isSameQuestionText(node.rawText, turn.text) || isSimilarQuestion(node.rawText, turn.text);
 }
 
 function refreshQuestionText(node: ReadingTrailNode, turn: NormalizedTurn): void {
@@ -55,15 +135,24 @@ function refreshQuestionText(node: ReadingTrailNode, turn: NormalizedTurn): void
   if (!node.userEditedFields.includes("refinedText")) node.refinedText = refineText(turn.text);
 }
 
-function shouldKeepExistingNode(node: ReadingTrailNode, source: DeepSeekSource, userTurns: NormalizedTurn[]): boolean {
+function shouldKeepExistingNode(node: ReadingTrailNode, source: DeepSeekSource, userTurns: NormalizedTurn[], keepCurrentConversationQuestions = false): boolean {
   const currentRefs = node.sourceRefs.filter((ref) => ref.sourceId === source.id || ref.locator.conversationId === source.conversationId);
   const userTurnIds = new Set(userTurns.map((turn) => turn.id));
   if (node.sourceRefs.some((ref) => userTurnIds.has(ref.turnId))) return true;
   const userTexts = new Set(userTurns.map((turn) => normalizeForHash(turn.text)));
   const matchesVisibleUserQuestion = userTexts.has(normalizeForHash(node.rawText)) || userTurns.some((turn) => isSimilarQuestion(node.rawText, turn.text));
   if (matchesVisibleUserQuestion) return true;
+  if (keepCurrentConversationQuestions && currentRefs.length > 0 && node.type === "question" && !node.deleted) return isLikelyOriginalQuestionNodeText(node.rawText);
   if (currentRefs.length === 0 && !isSharePageSource(source)) return true;
   return false;
+}
+
+function isLikelyOriginalQuestionNodeText(text: string): boolean {
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (compact.length < 4 || compact.length > 1200) return false;
+  if (/[？?]/.test(compact)) return true;
+  if (/^(总结|翻译|解释|分析|比较|列出|分条目|帮我|请|什么是|为什么|如何|怎么|为了|给我|简要|概括|提炼|改写|将上述)/.test(compact)) return true;
+  return /(?:请|帮我|给我|将上述|总结|翻译|解释|比较|列出|概括|提炼|改写).{0,80}$/.test(compact);
 }
 
 function isSharePageSource(source: DeepSeekSource): boolean {
@@ -128,8 +217,18 @@ function toAnswerContext(answer: NormalizedTurn): AnswerContext {
 }
 
 function mergeSourceRef(node: ReadingTrailNode, source: DeepSeekSource, turn: NormalizedTurn): void {
+  const nextRef = toSourceRef(source, turn);
+  const hasSameConversationSnapshot = node.sourceRefs.some((ref) => isSameConversationSnapshot(ref, turn));
+  if (hasSameConversationSnapshot) {
+    node.sourceRefs = [...node.sourceRefs.filter((ref) => !isSameConversationSnapshot(ref, turn)), nextRef];
+    return;
+  }
   if (node.sourceRefs.some((ref) => ref.turnId === turn.id)) return;
-  node.sourceRefs.push(toSourceRef(source, turn));
+  node.sourceRefs.push(nextRef);
+}
+
+function isSameConversationSnapshot(ref: ReadingTrailNode["sourceRefs"][number], turn: NormalizedTurn): boolean {
+  return ref.locator.conversationId === turn.source.conversationId && typeof ref.rawSnapshot === "string" && isSameQuestionText(ref.rawSnapshot, turn.text);
 }
 
 function findNextAssistantTurn(turns: NormalizedTurn[], questionIndex: number): NormalizedTurn | undefined {
