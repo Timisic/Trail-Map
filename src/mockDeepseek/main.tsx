@@ -1,0 +1,153 @@
+import { useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { mockConversation } from "./fixture-5rg51ibx2pl7gnkt2f";
+import { jumpToMockQuestion, questionDomId } from "./jumpController";
+import type { MockDimension, MockModule, MockQuestion, MockTurn } from "./types";
+import "./styles.css";
+
+const DIMENSIONS: MockDimension[] = ["概述", "方法", "实验", "结果", "讨论", "应用"];
+const MODULES: MockModule[] = ["泛泛概览", "聚焦追问", "深度剖析", "批判评价", "拓展迁移"];
+
+function App() {
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [activeDimension, setActiveDimension] = useState<MockDimension | "全部">("全部");
+  const [jumpMessage, setJumpMessage] = useState("Mock 已加载：所有历史问题都在本地 DOM 中，可瞬间跳转");
+
+  const questionByTurn = useMemo(() => new Map(mockConversation.questions.map((question) => [question.turnId, question])), []);
+  const visibleQuestions = activeDimension === "全部"
+    ? mockConversation.questions
+    : mockConversation.questions.filter((question) => question.dimension === activeDimension);
+
+  function jump(question: MockQuestion) {
+    const ok = jumpToMockQuestion(question.id);
+    setJumpMessage(ok ? `已瞬间跳转：${question.title}` : `跳转失败：缺少 ${question.id} 的本地锚点`);
+  }
+
+  function jumpFromMap(question: MockQuestion) {
+    setMapOpen(false);
+    window.requestAnimationFrame(() => jump(question));
+  }
+
+  return (
+    <div className="mock-shell">
+      <aside className="mock-sidebar" aria-label="DeepSeek 会话列表 mock">
+        <div className="brand-row"><span className="whale">◈</span><span>deepseek</span></div>
+        <button className="new-chat">＋ 开启新对话</button>
+        <p className="period">7 天内</p>
+        <a>分层检索阅读助手解析</a>
+        <a>多模态学生情绪识别论文模拟</a>
+        <a className="active">DeepSeek - 探索未至之境</a>
+        <p className="period">30 天内</p>
+        <a>Transformer解决序列模型问题</a>
+        <a>Codex 403 错误解决</a>
+        <div className="profile">杰</div>
+      </aside>
+
+      <main className="conversation-column">
+        <header className="conversation-header">
+          <div>
+            <strong>来自分享的对话</strong>
+            <span>⚡ 快速模式 · 本地 mock · {mockConversation.questions.length} 个原始提问</span>
+          </div>
+          <a href={mockConversation.sourceUrl} target="_blank" rel="noreferrer">原始 share 链接</a>
+        </header>
+
+        <section className="conversation-stream" aria-label="完整 DeepSeek mock 对话">
+          <div className="share-note">该对话来自分享，由 AI 生成，请仔细甄别。当前页面为 Reading Trail Map 本地 mock。</div>
+          <div className="file-card"><span>📄</span><div><strong>{mockConversation.file.name}</strong><small>{mockConversation.file.size}</small></div></div>
+          {mockConversation.turns.map((turn) => (
+            <TurnView key={turn.id} turn={turn} question={questionByTurn.get(turn.id)} onJump={jump} />
+          ))}
+          <div className="composer-mock">给 DeepSeek 发送消息 <span>深度思考</span><span>智能搜索</span></div>
+        </section>
+      </main>
+
+      <aside className="native-nav" aria-label="DeepSeek 原始问题导航 mock">
+        <div className="native-nav-title">原始提问</div>
+        {mockConversation.questions.map((question, index) => (
+          <button key={question.id} onClick={() => jump(question)}>{index + 1}. {question.title}</button>
+        ))}
+      </aside>
+
+      <button className="cat-button" aria-label="Reading Trail Map" onClick={() => setDrawerOpen((open) => !open)}>🐱</button>
+      {drawerOpen && (
+        <section className="rtm-drawer" aria-label="Reading Trail Map floating controls">
+          <header>
+            <div><strong>Reading Trail Map</strong><p>{jumpMessage}</p></div>
+            <button onClick={() => setDrawerOpen(false)}>×</button>
+          </header>
+          <div className="session-line"><button>☆</button><strong>{mockConversation.title}</strong><span>{mockConversation.questions.length} 个原始提问</span></div>
+          <div className="drawer-actions">
+            <button disabled>无需补全历史</button>
+            <button disabled>AI 分类已固化</button>
+            <button className="primary" onClick={() => setMapOpen(true)}>打开导图</button>
+          </div>
+          <div className="question-list">
+            <span>原始提问</span>
+            {mockConversation.questions.map((question, index) => (
+              <button key={question.id} onClick={() => jump(question)}><b>{index + 1}</b>{question.title}</button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {mapOpen && (
+        <section className="map-modal" aria-label="Reading Trail Map mock map">
+          <div className="map-toolbar">
+            <div>
+              <h1>Reading Trail Map</h1>
+              <p>{mockConversation.title} · mock 瞬间跳转版</p>
+            </div>
+            <button onClick={() => setMapOpen(false)}>关闭</button>
+          </div>
+          <div className="map-body">
+            <nav className="dimension-tabs" aria-label="内容维度聚焦">
+              <button className={activeDimension === "全部" ? "active" : ""} onClick={() => setActiveDimension("全部")}>全部 {mockConversation.questions.length}</button>
+              {DIMENSIONS.map((dimension) => {
+                const count = mockConversation.questions.filter((question) => question.dimension === dimension).length;
+                return <button key={dimension} className={activeDimension === dimension ? "active" : ""} onClick={() => setActiveDimension(dimension)}>{dimension} {count}</button>;
+              })}
+            </nav>
+            <div className="map-canvas">
+              <div className="root-node">📚 DeepSeek - 探索未至之境<br /><span>{visibleQuestions.length} 个问题 · 点击任意节点瞬间回跳</span></div>
+              <div className="module-grid">
+                {MODULES.map((module) => {
+                  const questions = visibleQuestions.filter((question) => question.module === module);
+                  return (
+                    <section key={module} className={`module-card ${questions.length ? "" : "muted"}`}>
+                      <h2>{module} <span>{questions.length} 问</span></h2>
+                      {questions.length ? questions.map((question) => <button key={question.id} onClick={() => jumpFromMap(question)}>{question.title}</button>) : <p>暂无</p>}
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function TurnView({ turn, question, onJump }: { turn: MockTurn; question?: MockQuestion; onJump: (question: MockQuestion) => void }) {
+  if (turn.role === "user") {
+    return (
+      <article id={question ? questionDomId(question.id) : undefined} tabIndex={question ? -1 : undefined} className="turn user-turn" data-question-id={question?.id}>
+        <div className="user-bubble">{turn.text}</div>
+        {question && <button className="mini-jump" onClick={() => onJump(question)}>定位此问</button>}
+      </article>
+    );
+  }
+  return (
+    <article className="turn assistant-turn">
+      <div className="assistant-content" dangerouslySetInnerHTML={{ __html: turn.html ?? escapeFallback(turn.text) }} />
+    </article>
+  );
+}
+
+function escapeFallback(text: string) {
+  return text.split(/\n{2,}/).map((paragraph) => `<p>${paragraph.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char] ?? char)}</p>`).join("");
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

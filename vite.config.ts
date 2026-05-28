@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig(() => {
   return {
+    base: "./",
     plugins: [react()],
     build: {
       outDir: "dist",
@@ -12,6 +13,7 @@ export default defineConfig(() => {
         input: {
           demo: resolve(__dirname, "demo.html"),
           options: resolve(__dirname, "options.html"),
+          mockDeepseek: resolve(__dirname, "mock-deepseek.html"),
           background: resolve(__dirname, "src/background/index.ts")
         },
         output: {
