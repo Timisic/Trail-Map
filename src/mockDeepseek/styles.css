@@ -100,19 +100,21 @@ button { cursor: pointer; }
 .root-node { position: absolute; z-index: 3; top: 18px; left: 50%; transform: translateX(-50%); width: fit-content; min-width: 360px; padding: 12px 30px; border-radius: 24px 24px 24px 4px; background: #4d4ff2; color: #fff; text-align: center; font-size: 20px; font-weight: 800; box-shadow: 0 12px 24px rgba(77,79,242,.2); }
 .root-node span { font-size: 12px; font-weight: 600; opacity: .82; }
 .branch-lines { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
-.branch { fill: none; stroke-width: .24; stroke-linecap: round; opacity: .72; filter: drop-shadow(0 6px 12px rgba(15, 23, 42, .08)); }
+.branch { fill: none; stroke-width: .13; stroke-linecap: round; opacity: .22; filter: drop-shadow(0 4px 10px rgba(15, 23, 42, .04)); transition: opacity .18s ease, stroke-width .18s ease; }
 .branch-1 { stroke: #f59e0b; }
 .branch-2 { stroke: #fb923c; }
 .branch-3 { stroke: #ea580c; }
 .branch-4 { stroke: #ef4444; }
 .branch-5 { stroke: #10b981; }
+.branch.is-active { opacity: .42; stroke-width: .16; }
+.branch.is-soft { opacity: .035; stroke-width: .1; filter: none; }
 .module-grid { position: absolute; inset: 0; z-index: 2; }
 .module-card { position: absolute; width: clamp(210px, 16.4vw, 300px); min-width: 0; overflow: visible; padding: 11px 10px 10px 12px; border-left: 3px solid var(--accent, #f59e0b); background: linear-gradient(90deg, color-mix(in srgb, var(--accent, #f59e0b) 9%, white), rgba(255,255,255,.78)); border-radius: 16px; min-height: 0; box-shadow: 0 18px 44px rgba(15,23,42,.06); transition: opacity .18s ease, filter .18s ease, background .18s ease; }
 .module-card:nth-child(1) { left: 3%; top: 136px; }
 .module-card:nth-child(2) { right: 3%; top: 136px; }
-.module-card:nth-child(3) { left: 23%; top: 286px; }
-.module-card:nth-child(4) { right: 22%; top: 300px; }
-.module-card:nth-child(5) { left: 50%; bottom: 14px; transform: translateX(-50%); }
+.module-card:nth-child(3) { left: 23%; top: 284px; }
+.module-card:nth-child(4) { right: 22%; top: 294px; }
+.module-card:nth-child(5) { left: 50%; top: clamp(430px, 60vh, 540px); transform: translateX(-50%); }
 .module-card:nth-child(2) { --accent: #f97316; }
 .module-card:nth-child(3) { --accent: #ea580c; }
 .module-card:nth-child(4) { --accent: #dc2626; }

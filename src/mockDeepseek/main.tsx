@@ -8,6 +8,13 @@ import "./styles.css";
 
 const DIMENSIONS: MockDimension[] = ["概述", "方法", "实验", "结果", "讨论", "应用"];
 const MODULES: MockModule[] = ["泛泛概览", "聚焦追问", "深度剖析", "批判评价", "拓展迁移"];
+const BRANCH_PATHS: Record<MockModule, string> = {
+  泛泛概览: "M50 13 C39 16 28 19 19 24",
+  聚焦追问: "M50 13 C61 16 72 19 81 24",
+  深度剖析: "M50 13 C45 25 37 31 32 39",
+  批判评价: "M50 13 C55 25 63 31 68 40",
+  拓展迁移: "M50 13 C50 28 50 45 50 60"
+};
 
 function App() {
   const [drawerOpen, setDrawerOpen] = useState(true);
@@ -128,11 +135,15 @@ function App() {
             <div className="map-canvas">
               <div className="root-node">📚 DeepSeek - 探索未至之境<br /><span>{mockConversation.questions.length} 个问题 · 点击任意节点回到原文</span></div>
               <svg className="branch-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                <path className="branch branch-1" d="M50 12 C40 18 22 19 12 31" />
-                <path className="branch branch-2" d="M50 12 C61 19 78 20 88 31" />
-                <path className="branch branch-3" d="M50 12 C44 35 35 44 33 57" />
-                <path className="branch branch-4" d="M50 12 C56 35 64 46 68 59" />
-                <path className="branch branch-5" d="M50 12 C51 40 50 64 50 82" />
+                {MODULES.map((module, index) => {
+                  const hasFocusedQuestion = focusedDimension
+                    ? mockConversation.questions.some((question) => question.module === module && question.dimension === focusedDimension)
+                    : true;
+                  const branchState = focusedDimension
+                    ? hasFocusedQuestion ? "is-active" : "is-soft"
+                    : "";
+                  return <path key={module} className={`branch branch-${index + 1} ${branchState}`} d={BRANCH_PATHS[module]} />;
+                })}
               </svg>
               <div className="module-grid">
                 {MODULES.map((module) => {
