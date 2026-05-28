@@ -12,12 +12,14 @@ function App() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [mapOpen, setMapOpen] = useState(false);
   const [activeDimension, setActiveDimension] = useState<MockDimension | "全部">("全部");
-  const [jumpMessage, setJumpMessage] = useState("Mock 已加载：所有历史问题都在本地 DOM 中，可瞬间跳转");
+  const [jumpMessage, setJumpMessage] = useState("已加载：所有历史问题都在页面中，可瞬间跳转");
 
   const questionByTurn = useMemo(() => new Map(mockConversation.questions.map((question) => [question.turnId, question])), []);
-  const visibleQuestions = activeDimension === "全部"
-    ? mockConversation.questions
-    : mockConversation.questions.filter((question) => question.dimension === activeDimension);
+  const focusedDimension = activeDimension === "全部" ? undefined : activeDimension;
+  const questionStateClass = (question: MockQuestion) => {
+    if (!focusedDimension) return "";
+    return question.dimension === focusedDimension ? "is-focused" : "is-dimmed";
+  };
 
   function jump(question: MockQuestion) {
     const ok = jumpToMockQuestion(question.id);
@@ -31,7 +33,7 @@ function App() {
 
   return (
     <div className="mock-shell">
-      <aside className="mock-sidebar" aria-label="DeepSeek 会话列表 mock">
+      <aside className="mock-sidebar" aria-label="DeepSeek 会话列表">
         <div className="brand-row"><span className="whale">◈</span><span>deepseek</span></div>
         <button className="new-chat">＋ 开启新对话</button>
         <p className="period">7 天内</p>
@@ -48,13 +50,13 @@ function App() {
         <header className="conversation-header">
           <div>
             <strong>来自分享的对话</strong>
-            <span>⚡ 快速模式 · 本地 mock · {mockConversation.questions.length} 个原始提问</span>
+            <span>⚡ 快速模式 · {mockConversation.questions.length} 个原始提问</span>
           </div>
           <a href={mockConversation.sourceUrl} target="_blank" rel="noreferrer">原始 share 链接</a>
         </header>
 
-        <section className="conversation-stream" aria-label="完整 DeepSeek mock 对话">
-          <div className="share-note">该对话来自分享，由 AI 生成，请仔细甄别。当前页面为 Reading Trail Map 本地 mock。</div>
+        <section className="conversation-stream" aria-label="完整 DeepSeek 对话">
+          <div className="share-note">该对话来自分享，由 AI 生成，请仔细甄别。</div>
           <div className="file-card"><span>📄</span><div><strong>{mockConversation.file.name}</strong><small>{mockConversation.file.size}</small></div></div>
           {mockConversation.turns.map((turn) => (
             <TurnView key={turn.id} turn={turn} question={questionByTurn.get(turn.id)} onJump={jump} />
@@ -63,7 +65,7 @@ function App() {
         </section>
       </main>
 
-      <aside className="native-nav" aria-label="DeepSeek 原始问题导航 mock">
+      <aside className="native-nav" aria-label="DeepSeek 原始问题导航">
         <div className="native-nav-title">原始提问</div>
         {mockConversation.questions.map((question, index) => (
           <button key={question.id} onClick={() => jump(question)}>{index + 1}. {question.title}</button>
@@ -72,7 +74,7 @@ function App() {
 
       <button className="cat-button" aria-label="Reading Trail Map" onClick={() => setDrawerOpen((open) => !open)}>🐱</button>
       {drawerOpen && (
-        <section className="rtm-drawer" aria-label="Reading Trail Map floating controls">
+        <section className="rtm-drawer" aria-label="Reading Trail Map 控制面板">
           <header>
             <div><strong>Reading Trail Map</strong><p>{jumpMessage}</p></div>
             <button onClick={() => setDrawerOpen(false)}>×</button>
@@ -93,11 +95,11 @@ function App() {
       )}
 
       {mapOpen && (
-        <section className="map-modal" aria-label="Reading Trail Map mock map">
+        <section className="map-modal" aria-label="Reading Trail Map 导图">
           <div className="map-toolbar">
             <div>
               <h1>Reading Trail Map</h1>
-              <p>{mockConversation.title} · mock 瞬间跳转版</p>
+              <p>{mockConversation.title}</p>
             </div>
             <button onClick={() => setMapOpen(false)}>关闭</button>
           </div>
@@ -110,14 +112,26 @@ function App() {
               })}
             </nav>
             <div className="map-canvas">
-              <div className="root-node">📚 DeepSeek - 探索未至之境<br /><span>{visibleQuestions.length} 个问题 · 点击任意节点瞬间回跳</span></div>
+              <div className="root-node">📚 DeepSeek - 探索未至之境<br /><span>{mockConversation.questions.length} 个问题 · 点击任意节点回到原文</span></div>
               <div className="module-grid">
                 {MODULES.map((module) => {
-                  const questions = visibleQuestions.filter((question) => question.module === module);
+                  const questions = mockConversation.questions.filter((question) => question.module === module);
+                  const focusedCount = focusedDimension
+                    ? questions.filter((question) => question.dimension === focusedDimension).length
+                    : questions.length;
+                  const moduleState = focusedDimension && focusedCount === 0 ? "is-soft" : "";
                   return (
-                    <section key={module} className={`module-card ${questions.length ? "" : "muted"}`}>
+                    <section key={module} className={`module-card ${questions.length ? "" : "muted"} ${moduleState}`}>
                       <h2>{module} <span>{questions.length} 问</span></h2>
-                      {questions.length ? questions.map((question) => <button key={question.id} onClick={() => jumpFromMap(question)}>{question.title}</button>) : <p>暂无</p>}
+                      {questions.length ? questions.map((question) => (
+                        <button
+                          key={question.id}
+                          className={questionStateClass(question)}
+                          onClick={() => jumpFromMap(question)}
+                        >
+                          {question.title}
+                        </button>
+                      )) : <p>暂无</p>}
                     </section>
                   );
                 })}

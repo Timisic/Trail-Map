@@ -85,28 +85,32 @@ button { cursor: pointer; }
 .question-list button:hover { border-color: #4d6bfe; box-shadow: 0 0 0 3px rgba(77,107,254,.1); }
 
 .map-modal { position: fixed; inset: 0; z-index: 50; background: #fff; display: grid; grid-template-rows: auto 1fr; }
-.map-toolbar { height: 84px; display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; border-bottom: 1px solid #e8edf4; }
-.map-toolbar h1 { margin: 0; font-size: 28px; }
-.map-toolbar p { margin: 4px 0 0; color: #64748b; }
-.map-toolbar button { border: none; border-radius: 14px; background: #e8eef7; color: #1f2937; padding: 10px 16px; font-weight: 700; }
-.map-body { display: grid; grid-template-columns: 222px 1fr; min-height: 0; }
-.dimension-tabs { padding: 20px 14px; border-right: 1px solid #e8edf4; display: flex; flex-direction: column; gap: 9px; background: #f8fafc; }
-.dimension-tabs button { display: flex; justify-content: space-between; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; padding: 11px 13px; color: #334155; font-weight: 700; }
-.dimension-tabs button.active { border-color: #4d6bfe; background: #edf2ff; color: #1d4ed8; }
-.map-canvas { overflow: auto; padding: 38px; background: radial-gradient(circle at 50% 16%, rgba(77,107,254,.08), transparent 32%), #fff; }
-.root-node { width: fit-content; margin: 0 auto 34px; padding: 16px 38px; border-radius: 28px 28px 28px 4px; background: #4d4ff2; color: #fff; text-align: center; font-size: 22px; font-weight: 800; box-shadow: 0 14px 26px rgba(77,79,242,.22); }
-.root-node span { font-size: 13px; font-weight: 600; opacity: .82; }
-.module-grid { display: grid; grid-template-columns: repeat(2, minmax(260px, 1fr)); gap: 26px 42px; max-width: 1180px; margin: 0 auto; }
-.module-card { position: relative; padding: 20px 20px 18px 26px; border-left: 3px solid var(--accent, #f59e0b); background: linear-gradient(90deg, rgba(245,158,11,.08), transparent); border-radius: 18px; }
+.map-toolbar { height: 68px; display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; border-bottom: 1px solid #e8edf4; }
+.map-toolbar h1 { margin: 0; font-size: 25px; letter-spacing: -.03em; }
+.map-toolbar p { margin: 2px 0 0; color: #64748b; font-size: 13px; }
+.map-toolbar button { border: none; border-radius: 13px; background: #e8eef7; color: #1f2937; padding: 9px 15px; font-weight: 700; }
+.map-body { display: grid; grid-template-columns: 172px 1fr; min-height: 0; }
+.dimension-tabs { padding: 16px 12px; border-right: 1px solid #e8edf4; display: flex; flex-direction: column; gap: 8px; background: #f8fafc; }
+.dimension-tabs button { display: flex; justify-content: space-between; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; padding: 9px 11px; color: #334155; font-weight: 700; font-size: 14px; }
+.dimension-tabs button.active { border-color: #4d6bfe; background: #edf2ff; color: #1d4ed8; box-shadow: 0 0 0 2px rgba(77,107,254,.08); }
+.map-canvas { min-width: 0; overflow: hidden; padding: 18px 18px 16px; background: radial-gradient(circle at 50% 10%, rgba(77,107,254,.08), transparent 28%), #fff; }
+.root-node { width: fit-content; margin: 0 auto 18px; padding: 12px 30px; border-radius: 24px 24px 24px 4px; background: #4d4ff2; color: #fff; text-align: center; font-size: 20px; font-weight: 800; box-shadow: 0 12px 24px rgba(77,79,242,.2); }
+.root-node span { font-size: 12px; font-weight: 600; opacity: .82; }
+.module-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; height: calc(100vh - 104px); max-width: none; margin: 0 auto; align-items: stretch; }
+.module-card { position: relative; min-width: 0; overflow: auto; padding: 14px 12px 12px 14px; border-left: 3px solid var(--accent, #f59e0b); background: linear-gradient(90deg, rgba(245,158,11,.08), transparent); border-radius: 16px; transition: opacity .18s ease, filter .18s ease, background .18s ease; }
 .module-card:nth-child(2) { --accent: #f97316; }
 .module-card:nth-child(3) { --accent: #ea580c; }
 .module-card:nth-child(4) { --accent: #dc2626; }
 .module-card:nth-child(5) { --accent: #10b981; }
-.module-card h2 { display: inline-flex; gap: 8px; align-items: center; margin: 0 0 13px; padding: 8px 15px; border-radius: 14px 14px 14px 0; background: var(--accent, #f59e0b); color: #fff; font-size: 20px; }
-.module-card h2 span { font-size: 13px; opacity: .88; }
-.module-card button { display: block; width: 100%; margin: 9px 0; border: 1.5px solid color-mix(in srgb, var(--accent, #f59e0b) 54%, white); border-radius: 999px; background: #fff; color: #273345; padding: 8px 14px; text-align: left; font-weight: 650; line-height: 1.45; }
-.module-card button:hover { background: color-mix(in srgb, var(--accent, #f59e0b) 9%, white); transform: translateX(3px); }
-.module-card.muted { opacity: .42; }
+.module-card h2 { display: inline-flex; gap: 6px; align-items: center; margin: 0 0 10px; padding: 7px 11px; border-radius: 13px 13px 13px 0; background: var(--accent, #f59e0b); color: #fff; font-size: 17px; white-space: nowrap; }
+.module-card h2 span { font-size: 12px; opacity: .88; }
+.module-card p { margin: 10px 2px; color: #94a3b8; font-size: 13px; }
+.module-card button { display: block; width: 100%; margin: 7px 0; border: 1.5px solid color-mix(in srgb, var(--accent, #f59e0b) 50%, white); border-radius: 999px; background: rgba(255,255,255,.96); color: #273345; padding: 7px 10px; text-align: left; font-weight: 650; line-height: 1.35; font-size: 12.5px; transition: opacity .18s ease, filter .18s ease, transform .14s ease, box-shadow .18s ease, background .18s ease; }
+.module-card button:hover { background: color-mix(in srgb, var(--accent, #f59e0b) 9%, white); transform: translateX(2px); }
+.module-card button.is-focused { opacity: 1; filter: none; background: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #f59e0b) 18%, transparent), 0 8px 20px rgba(15,23,42,.08); }
+.module-card button.is-dimmed { opacity: .24; filter: grayscale(.35); }
+.module-card.is-soft { opacity: .38; filter: grayscale(.25); }
+.module-card.muted { opacity: .3; }
 
 .is-jump-highlighted .user-bubble,
 .user-turn.is-jump-highlighted .user-bubble {
