@@ -200,14 +200,14 @@ export const mockConversation: MockConversation = {
       "turnId": "turn-03",
       "title": "什么是公共物品博弈？",
       "dimension": "概述",
-      "module": "泛泛概览"
+      "module": "聚焦追问"
     },
     {
       "id": "question-03",
       "turnId": "turn-05",
       "title": "生活中有哪些公共物品博弈的例子？",
-      "dimension": "概述",
-      "module": "泛泛概览"
+      "dimension": "应用",
+      "module": "拓展迁移"
     },
     {
       "id": "question-04",
@@ -227,8 +227,8 @@ export const mockConversation: MockConversation = {
       "id": "question-06",
       "turnId": "turn-11",
       "title": "文章提出问题的思路与逻辑是什么",
-      "dimension": "概述",
-      "module": "泛泛概览"
+      "dimension": "方法",
+      "module": "深度剖析"
     },
     {
       "id": "question-07",
@@ -249,14 +249,14 @@ export const mockConversation: MockConversation = {
       "turnId": "turn-17",
       "title": "为什么完全背叛也在彩色区域？",
       "dimension": "结果",
-      "module": "深度剖析"
+      "module": "聚焦追问"
     },
     {
       "id": "question-10",
       "turnId": "turn-19",
       "title": "什么是均衡点？",
-      "dimension": "概述",
-      "module": "泛泛概览"
+      "dimension": "方法",
+      "module": "聚焦追问"
     },
     {
       "id": "question-11",
@@ -269,8 +269,8 @@ export const mockConversation: MockConversation = {
       "id": "question-12",
       "turnId": "turn-23",
       "title": "模拟时会用到真人数据吗？",
-      "dimension": "实验",
-      "module": "深度剖析"
+      "dimension": "方法",
+      "module": "聚焦追问"
     },
     {
       "id": "question-13",
@@ -283,8 +283,8 @@ export const mockConversation: MockConversation = {
       "id": "question-14",
       "turnId": "turn-27",
       "title": "为什么阈值博弈“总体而言，这些结果表明了不平等资源禀赋的负面影响，无论它们是否与参与者的生产力对齐。”基尼系数明明也下降了",
-      "dimension": "实验",
-      "module": "深度剖析"
+      "dimension": "结果",
+      "module": "批判评价"
     },
     {
       "id": "question-15",

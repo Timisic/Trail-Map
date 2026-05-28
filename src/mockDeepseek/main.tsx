@@ -31,6 +31,14 @@ function App() {
     window.requestAnimationFrame(() => jump(question));
   }
 
+  function reportCompleteHistory() {
+    setJumpMessage("当前样例已包含完整历史，无需补全");
+  }
+
+  function reportClassified() {
+    setJumpMessage("当前样例已完成 AI 分类：每个问题都有内容维度和追问模块");
+  }
+
   return (
     <div className="mock-shell">
       <aside className="mock-sidebar" aria-label="DeepSeek 会话列表">
@@ -65,14 +73,10 @@ function App() {
         </section>
       </main>
 
-      <aside className="native-nav" aria-label="DeepSeek 原始问题导航">
-        <div className="native-nav-title">原始提问</div>
-        {mockConversation.questions.map((question, index) => (
-          <button key={question.id} onClick={() => jump(question)}>{index + 1}. {question.title}</button>
-        ))}
-      </aside>
-
-      <button className="cat-button" aria-label="Reading Trail Map" onClick={() => setDrawerOpen((open) => !open)}>🐱</button>
+      <button className={`pet pet-listening ${drawerOpen ? "pet-docked" : ""}`} aria-label="Reading Trail Map" onClick={() => setDrawerOpen((open) => !open)}>
+        <img src="/assets/cat.jpg" alt="Reading Trail Map cat" />
+        <span className="status-dot" aria-hidden="true" />
+      </button>
       {drawerOpen && (
         <section className="rtm-drawer" aria-label="Reading Trail Map 控制面板">
           <header>
@@ -81,8 +85,8 @@ function App() {
           </header>
           <div className="session-line"><button>☆</button><strong>{mockConversation.title}</strong><span>{mockConversation.questions.length} 个原始提问</span></div>
           <div className="drawer-actions">
-            <button disabled>无需补全历史</button>
-            <button disabled>AI 分类已固化</button>
+            <button onClick={reportCompleteHistory}>补全历史</button>
+            <button onClick={reportClassified}>AI 分类</button>
             <button className="primary" onClick={() => setMapOpen(true)}>打开导图</button>
           </div>
           <div className="question-list">
@@ -113,6 +117,13 @@ function App() {
             </nav>
             <div className="map-canvas">
               <div className="root-node">📚 DeepSeek - 探索未至之境<br /><span>{mockConversation.questions.length} 个问题 · 点击任意节点回到原文</span></div>
+              <svg className="branch-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path className="branch branch-1" d="M50 12 C40 18 22 19 12 31" />
+                <path className="branch branch-2" d="M50 12 C61 19 78 20 88 31" />
+                <path className="branch branch-3" d="M50 12 C44 35 35 44 33 57" />
+                <path className="branch branch-4" d="M50 12 C56 35 64 46 68 59" />
+                <path className="branch branch-5" d="M50 12 C51 40 50 64 50 82" />
+              </svg>
               <div className="module-grid">
                 {MODULES.map((module) => {
                   const questions = mockConversation.questions.filter((question) => question.module === module);
