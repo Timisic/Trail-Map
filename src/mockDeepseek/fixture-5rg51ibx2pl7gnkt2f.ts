@@ -192,6 +192,7 @@ export const mockConversation: MockConversation = {
       "id": "question-01",
       "turnId": "turn-01",
       "title": "阅读这篇文献，接下来我将依次问你15个问题，每个问题用不多于700字回答",
+      "refinedTitle": "按15问阅读文献",
       "dimension": "概述",
       "module": "泛泛概览"
     },
@@ -241,6 +242,7 @@ export const mockConversation: MockConversation = {
       "id": "question-08",
       "turnId": "turn-15",
       "title": "文章讨论部分讲了什么？理论意义和实践意义是什么？",
+      "refinedTitle": "讨论部分与意义",
       "dimension": "讨论",
       "module": "批判评价"
     },
@@ -276,6 +278,7 @@ export const mockConversation: MockConversation = {
       "id": "question-13",
       "turnId": "turn-25",
       "title": "阈值博弈中，参与者是否知道需要达到的阈值是多少？是否清楚对方的生产力和资源？",
+      "refinedTitle": "阈值信息是否透明",
       "dimension": "实验",
       "module": "深度剖析"
     },
@@ -283,6 +286,7 @@ export const mockConversation: MockConversation = {
       "id": "question-14",
       "turnId": "turn-27",
       "title": "为什么阈值博弈“总体而言，这些结果表明了不平等资源禀赋的负面影响，无论它们是否与参与者的生产力对齐。”基尼系数明明也下降了",
+      "refinedTitle": "为何基尼下降仍是负面结果",
       "dimension": "结果",
       "module": "批判评价"
     },

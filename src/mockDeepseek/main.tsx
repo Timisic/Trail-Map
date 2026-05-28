@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { mockConversation } from "./fixture-5rg51ibx2pl7gnkt2f";
+import { questionLabel, type QuestionLabelMode } from "./displayLabels";
 import { jumpToMockQuestion, questionDomId } from "./jumpController";
 import type { MockDimension, MockModule, MockQuestion, MockTurn } from "./types";
 import "./styles.css";
@@ -12,6 +13,7 @@ function App() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [mapOpen, setMapOpen] = useState(false);
   const [activeDimension, setActiveDimension] = useState<MockDimension | "全部">("全部");
+  const [questionLabelMode, setQuestionLabelMode] = useState<QuestionLabelMode>("refined");
   const [jumpMessage, setJumpMessage] = useState("已加载：所有历史问题都在页面中，可瞬间跳转");
 
   const questionByTurn = useMemo(() => new Map(mockConversation.questions.map((question) => [question.turnId, question])), []);
@@ -105,7 +107,15 @@ function App() {
               <h1>Reading Trail Map</h1>
               <p>{mockConversation.title}</p>
             </div>
-            <button onClick={() => setMapOpen(false)}>关闭</button>
+            <div className="map-toolbar-actions">
+              <button
+                className="mode-toggle"
+                onClick={() => setQuestionLabelMode((mode) => mode === "raw" ? "refined" : "raw")}
+              >
+                {questionLabelMode === "raw" ? "精简问题" : "显示原文"}
+              </button>
+              <button onClick={() => setMapOpen(false)}>关闭</button>
+            </div>
           </div>
           <div className="map-body">
             <nav className="dimension-tabs" aria-label="内容维度聚焦">
@@ -140,7 +150,7 @@ function App() {
                           className={questionStateClass(question)}
                           onClick={() => jumpFromMap(question)}
                         >
-                          {question.title}
+                          {questionLabel(question, questionLabelMode)}
                         </button>
                       )) : <p>暂无</p>}
                     </section>

@@ -13,6 +13,7 @@ export interface MockQuestion {
   id: string;
   turnId: string;
   title: string;
+  refinedTitle?: string;
   dimension: MockDimension;
   module: MockModule;
 }

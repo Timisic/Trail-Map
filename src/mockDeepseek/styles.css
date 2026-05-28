@@ -89,7 +89,9 @@ button { cursor: pointer; }
 .map-toolbar { height: 68px; display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; border-bottom: 1px solid #e8edf4; }
 .map-toolbar h1 { margin: 0; font-size: 25px; letter-spacing: -.03em; }
 .map-toolbar p { margin: 2px 0 0; color: #64748b; font-size: 13px; }
+.map-toolbar-actions { display: flex; align-items: center; gap: 8px; }
 .map-toolbar button { border: none; border-radius: 13px; background: #e8eef7; color: #1f2937; padding: 9px 15px; font-weight: 700; }
+.map-toolbar .mode-toggle { background: #0f766e; color: #fff; box-shadow: 0 8px 20px rgba(15,118,110,.16); }
 .map-body { display: grid; grid-template-columns: 172px 1fr; min-height: 0; }
 .dimension-tabs { padding: 16px 12px; border-right: 1px solid #e8edf4; display: flex; flex-direction: column; gap: 8px; background: #f8fafc; }
 .dimension-tabs button { display: flex; justify-content: space-between; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; padding: 9px 11px; color: #334155; font-weight: 700; font-size: 14px; }
