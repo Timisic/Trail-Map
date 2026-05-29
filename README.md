@@ -1,34 +1,128 @@
 # Tree MVP
 
-Tree MVP 是一个面向研究生和科研初学者的 AI 文献阅读脉络图 Chrome 插件方案。
+Tree MVP 是一个面向研究生和科研初学者的 AI 文献阅读脉络图 Chrome 插件与实验平台原型。
 
-当前 MVP 聚焦一个核心场景：用户在 DeepSeek 围绕单篇文献进行多轮问答时，插件以页面内猫宠物入口和右侧抽屉的形式，把单次或多次 DeepSeek 对话沉淀为可回跳、可批注、可导出的单篇文献全局阅读脉络图。
+当前工作树包含两条相关能力：
 
-## 当前范围
+1. **Chrome 插件 MVP**：在 DeepSeek 文献阅读对话中生成 Reading Trail Map，并支持节点回跳。
+2. **AI 阅读对话实验平台**：在 mock DeepSeek 对话界面上跑被试实验，随机分配有/无插件条件，记录答题内容、检索反应时、问卷和插件使用日志。
 
-- 平台：仅支持 DeepSeek。
-- 入口：DeepSeek 页面内默认猫宠物入口，打开轻量半透明浮窗。
-- 阅读脉络图：`options.html` 展示五个固定探索模块分支，左侧六个内容维度作为聚焦高亮控件。
-- 节点：正式导图节点只展示用户原始提问；DeepSeek API 只负责把问题分到左侧六类和右侧五模块，并生成精简问题文本。AI 回答只作为本地证据预览和跳转上下文。
-- 跳转：导图节点回跳到 DeepSeek 中对应的用户原始提问，并尽量让紧随其后的 AI 回答上下文出现在视野内。
-- 存储：本地优先保存导图、必要消息快照和来源锚点。
-- 生成：导图结构由本地问题节点组成；DeepSeek API 只用于双分类（左侧六类 + 右侧五模块）和 refined question。
-- 导出：Markdown 和 PNG；OPML 作为后续 stretch goal。
+## 快速启动实验平台
 
-## 本地开发
+推荐直接运行：
 
 ```bash
 npm install
+npm run experiment:start
+```
+
+脚本会自动：
+
+1. 构建前端和实验服务端。
+2. 启动本地实验服务器。
+3. 在 macOS 上自动打开被试页面。
+
+默认地址：
+
+- 被试页面：<http://localhost:4173/experiment.html>
+- 管理页面：<http://localhost:4173/admin>
+- 管理口令：`local-admin`
+- 本地数据目录：`data/experiment/`
+
+停止服务器：在终端按 `Ctrl+C`。
+
+如果要换端口或管理口令：
+
+```bash
+PORT=4276 EXPERIMENT_ADMIN_PASSCODE=secret npm run experiment:start
+```
+
+如果不想自动打开浏览器：
+
+```bash
+OPEN_BROWSER=0 npm run experiment:start
+```
+
+如需清空本地测试数据后重新开始：
+
+```bash
+rm -rf data/experiment
+npm run experiment:start
+```
+
+> 注意：清空 `data/experiment` 会删除本地已收集的被试记录，仅用于测试环境。
+
+## 实验平台流程
+
+被试侧完整流程如下：
+
+1. **注册信息**：填写昵称、性别、年龄、专业。
+2. **随机分组**：平台注册时自动分配条件；一组无插件，一组有插件。被试 ID 不是简单的 01/02，而是随机可读编号。
+3. **插件介绍**：仅有插件组显示，提示可以通过“打开导图”查看问题结构。
+4. **10 分钟熟悉阶段**：被试阅读 AI 辅助阅读文献的对话。该阶段强制满 10 分钟后自动进入答题；不提供提前答题按钮。
+5. **4 道检索题**：每题依次经过：
+   - 题目页：显示当前问题，点击“跳转到对话页面”。
+   - 对话页：被试在 mock 对话中寻找答案；有插件组可打开导图。
+   - 作答页：点击“作答问题”后进入，页面会同时展示原始问题和答题框。
+6. **反应时记录**：每题记录从点击“跳转到对话页面”到点击“作答问题”的时间。
+7. **问卷**：
+   - 无插件组：只填写回溯体验量表。
+   - 有插件组：填写回溯体验量表 + SUS 系统可用性量表。
+8. **完成页**：显示实验编号，提示等待数据完整性与有效性检查。
+
+管理端用于查看被试状态、标记数据有效性，并导出：
+
+- 分析 CSV
+- 原始 JSON
+- 报酬核验 CSV
+
+## 当前实验内容
+
+实验题目共 4 道：
+
+1. 你在做PPT时，想用一句话概括双人阈值公共物品博弈实验的行为机制。
+2. 在组会报告中，同门对公共物品博弈的“回报规则”不理解，请用一句话解释。
+3. 你在给导师讲解这篇文章的结果时，导师不了解图2中“完全合作”的意义，请用一句话说明“完全合作”的内涵。
+4. 你在思考这篇文章结果是否可以用在其他领域，想找到关于“基尼系数下降”方面的启示。
+
+实验导图当前使用四个阅读结构维度：
+
+- 概述与引言
+- 方法与实验
+- 数据与结果
+- 讨论与迁移
+
+以及四个提问方式维度：
+
+- 宽泛概览
+- 聚焦追问
+- 剖析批判
+- 拓展迁移
+
+## 常规开发命令
+
+```bash
 npm test
 npm run typecheck
 npm run build
 ```
 
-构建产物输出到 `dist/`。Chrome 开发者模式中加载未打包扩展时选择 `dist/` 目录。
+构建产物输出到 `dist/`；实验服务端构建输出到 `server-dist/`。
 
-问题分类与精简功能读取 `.env` 中的 DeepSeek 配置；`.env` 不进入版本库。DeepSeek API 请求只应包含需要处理的用户原始问题和文献/会话标题，不包含完整 AI 回答或整段对话。
+Chrome 开发者模式加载未打包扩展时选择 `dist/` 目录。
 
-## 手动验收主线
+## Chrome 插件 MVP 范围
+
+- 平台：仅支持 DeepSeek。
+- 入口：DeepSeek 页面内默认猫宠物入口，打开轻量半透明浮窗。
+- 阅读脉络图：节点展示用户原始提问，支持 raw/refined 显示。
+- 跳转：导图节点回跳到 DeepSeek 中对应的用户原始提问，并尽量让紧随其后的 AI 回答上下文出现在视野内。
+- 存储：本地优先保存导图、必要消息快照和来源锚点。
+- 导出：Markdown 和 PNG；OPML 作为后续 stretch goal。
+
+DeepSeek API 配置读取 `.env`；`.env` 不进入版本库。API 请求只应包含需要处理的用户原始问题和文献/会话标题，不包含完整 AI 回答或整段对话。
+
+## 手动验收主线：插件
 
 1. 打开 DeepSeek 当前会话页。
 2. 点击页面右下角猫入口，创建或绑定文献会话。
@@ -39,17 +133,7 @@ npm run build
 重点回归行为：
 
 - raw/refined 两种显示模式点击同一问题节点，都回跳到同一个用户原始提问。
-- 左侧六维按钮只改变节点明暗，不隐藏节点、不改变五模块布局。
-
-
-## Next direction: DeepSeek Reading Trail Map with Scroll-inspired capture
-
-下一阶段仍以 DeepSeek 作为唯一实验平台。Scroll 只作为参考：借鉴它如何在 provider 页面中抓取用户原始提问、维护当前对话导航、以及在需要完整历史时显式滚动捕获。产品核心仍是 **Reading Trail Map**：正式导图只展示用户原始提问，每个问题同时有左侧六维论文大纲分类和右侧五个探索模块分类。
-
-关键决策见：
-
-- [DeepSeek Reading Trail Map with Scroll-Inspired Question Capture](docs/deepseek-scroll-reference-plan.md)
-- [ADR 0003: DeepSeek only, Scroll as reference](docs/adr/0003-deepseek-only-scroll-reference.md)
+- 左侧维度按钮只改变节点明暗，不隐藏节点、不改变模块布局。
 
 ## 文档
 
@@ -65,4 +149,4 @@ npm run build
 
 ## 仓库状态
 
-当前仓库已包含 Chrome 扩展 MVP 实现、Vitest 回归测试、DeepSeek API 问题分类/精简链路和手动 QA 文档。
+当前仓库已包含 Chrome 扩展 MVP、实验平台、Vitest 回归测试、DeepSeek API 问题分类/精简链路和手动 QA 文档。

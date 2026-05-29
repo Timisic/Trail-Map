@@ -15,6 +15,7 @@ export default defineConfig(() => {
           demo: resolve(__dirname, "demo.html"),
           options: resolve(__dirname, "options.html"),
           mockDeepseek: resolve(__dirname, "mock-deepseek.html"),
+          experiment: resolve(__dirname, "experiment.html"),
           background: resolve(__dirname, "src/background/index.ts")
         },
         output: {

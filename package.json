@@ -6,11 +6,14 @@
   "description": "DeepSeek literature reading trail map Chrome extension MVP.",
   "scripts": {
     "dev": "vite",
-    "build": "npm run build:app && npm run build:content",
+    "build": "npm run build:app && npm run build:content && npm run build:server",
     "build:app": "vite build",
     "build:content": "vite build --config vite.content.config.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:server": "tsc -p tsconfig.server.json",
+    "serve:experiment": "npm run build && node server-dist/experiment/server/http.js",
+    "experiment:start": "bash scripts/start-experiment.sh"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^5.0.0",

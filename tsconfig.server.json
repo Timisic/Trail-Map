@@ -1,0 +1,26 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "outDir": "server-dist",
+    "rootDir": "src",
+    "declaration": false,
+    "sourceMap": true
+  },
+  "include": [
+    "src/experiment/assignment.ts",
+    "src/experiment/config.ts",
+    "src/experiment/exporters.ts",
+    "src/experiment/flow.ts",
+    "src/experiment/profile.ts",
+    "src/experiment/quality.ts",
+    "src/experiment/records.ts",
+    "src/experiment/types.ts",
+    "src/experiment/server/**/*.ts"
+  ],
+  "exclude": ["**/*.test.ts"]
+}
