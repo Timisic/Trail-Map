@@ -85,7 +85,7 @@ function RegistrationPage({ onRegister, error }: { onRegister: (profile: Partici
   const [form, setForm] = useState({ nickname: "", gender: "男", age: "", major: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   return (
-    <ShellCard title="欢迎参加本次实验">
+    <ShellCard title="欢迎参加本次实验" compact>
       <p>在本次实验中，您将首先浏览一份 AI 阅读文献的对话，熟悉与了解对话内容，随后回答 4 道与对话相关的问题，最后完成问卷。</p>
       <p>整个实验大约持续20–25分钟。完成实验且在检验数据正常后，您将收到20元的报酬。</p>
       <form className="experiment-form" onSubmit={(event) => {
@@ -167,7 +167,7 @@ function AnswerPage({ record, onProgress }: { record: ParticipantRecord; onProgr
   const canSubmit = answer.trim().length > 0;
   return (
     <ShellCard title={`作答问题 ${record.progress.currentQuestionIndex + 1}`}>
-      <div className="original-question"><strong>原始问题</strong><p>{question.text}</p><p>{question.instruction}</p></div>
+      <div className="original-question"><strong>原始问题</strong><p>{question.text}</p></div>
       <label className="answer-box-label">答案<textarea value={answer} onChange={(event) => setAnswer(event.target.value)} rows={8} /></label>
       {!canSubmit && <p className="form-hint">请先粘贴或输入答案后再继续。</p>}
       <button className="experiment-primary" disabled={!canSubmit} onClick={() => onProgress(saveAnswer(record.progress, answer))}>{record.progress.currentQuestionIndex === TASK_QUESTIONS.length - 1 ? "提交并进入问卷" : "下一题"}</button>
@@ -201,19 +201,19 @@ function CompletionPage({ record }: { record: ParticipantRecord }) {
       <p>您已完成本次实验，感谢参与！</p>
       <p>实验数据将在检查完整性与有效性后进行确认。若数据检验正常，您将收到20元报酬。</p>
       <p>请保留您的实验编号：<strong>{record.participantId}</strong></p>
-      <p>完成时间：{record.completedAt ?? new Date().toISOString()}</p>
+      <p>完成时间（北京时间）：{formatBeijingTime(record.completedAt ?? new Date().toISOString())}</p>
       <p>请勿重复提交。</p>
     </ShellCard>
   );
 }
 
 function ConversationPage({ condition, mode, progress, onProgress, banner }: { condition: "plugin" | "no-plugin"; mode: "familiarization" | "retrieval"; progress?: ExperimentProgress; onProgress?: (progress: ExperimentProgress) => void; banner: string }) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [activeDimension, setActiveDimension] = useState<typeof READING_STRUCTURE_DIMENSIONS[number] | "全部">("全部");
   const [labelMode, setLabelMode] = useState<"raw" | "refined">("refined");
   const questionByTurn = useMemo(() => new Map(experimentConversation.questions.map((question) => [question.turnId, question])), []);
   const pluginEnabled = condition === "plugin";
+  const activeQuestion = mode === "retrieval" && progress ? TASK_QUESTIONS[progress.currentQuestionIndex] : undefined;
 
   function mutate(next: ExperimentProgress) {
     onProgress?.(next);
@@ -236,8 +236,9 @@ function ConversationPage({ condition, mode, progress, onProgress, banner }: { c
   }
 
   return (
-    <div className="experiment-conversation">
+    <div className={`experiment-conversation ${activeQuestion ? "has-question-panel" : ""}`}>
       <div className="experiment-banner">{banner}</div>
+      {activeQuestion && progress && <aside className="retrieval-question-panel" aria-label="当前问题"><span>当前问题</span><strong>问题 {progress.currentQuestionIndex + 1}</strong><p>{activeQuestion.text}</p></aside>}
       <main className="conversation-column experiment-full-column">
         <header className="conversation-header"><div><strong>AI辅助阅读文献的对话</strong><span>{experimentConversation.questions.length} 个原始提问</span></div></header>
         <section className="conversation-stream">
@@ -246,8 +247,7 @@ function ConversationPage({ condition, mode, progress, onProgress, banner }: { c
           {experimentConversation.turns.map((turn) => <TurnView key={turn.id} turn={turn} question={questionByTurn.get(turn.id)} />)}
         </section>
       </main>
-      {pluginEnabled && <button className="experiment-map-entry" onClick={() => setDrawerOpen((open) => !open)}>打开导图</button>}
-      {pluginEnabled && drawerOpen && <section className="rtm-drawer experiment-drawer"><header><div><strong>Reading Trail Map</strong><p>点击“打开导图”查看问题结构</p></div><button onClick={() => setDrawerOpen(false)}>×</button></header><div className="drawer-actions"><button className="primary" onClick={openMapForTrial}>打开导图</button></div></section>}
+      {pluginEnabled && <button className="experiment-map-entry" onClick={openMapForTrial}>打开导图</button>}
       {mode === "retrieval" && progress && <button className="answer-question-button" onClick={() => onProgress?.(startAnswer(progress, new Date().toISOString()))}>作答问题</button>}
       {mapOpen && <MapModal activeDimension={activeDimension} labelMode={labelMode} onSetLabelMode={setLabelMode} onSetDimension={clickDimension} onClose={() => setMapOpen(false)} onJump={jump} />}
     </div>
@@ -282,8 +282,8 @@ function TurnView({ turn, question }: { turn: MockTurn; question?: ExperimentQue
   return <article className="turn assistant-turn"><div className="assistant-content" dangerouslySetInnerHTML={{ __html: turn.html ?? escapeFallback(turn.text) }} /></article>;
 }
 
-function ShellCard({ title, children, wide = false }: { title: string; children: ReactNode; wide?: boolean }) {
-  return <main className={`experiment-shell-page ${wide ? "wide" : ""}`}><section className="experiment-card"><h1>{title}</h1>{children}</section></main>;
+function ShellCard({ title, children, wide = false, compact = false }: { title: string; children: ReactNode; wide?: boolean; compact?: boolean }) {
+  return <main className={`experiment-shell-page ${wide ? "wide" : ""} ${compact ? "compact" : ""}`}><section className="experiment-card"><h1>{title}</h1>{children}</section></main>;
 }
 
 function AdminApp() {
@@ -318,6 +318,19 @@ function formatTime(ms: number): string {
   const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
   const seconds = (totalSeconds % 60).toString().padStart(2, "0");
   return `${minutes}:${seconds}`;
+}
+
+function formatBeijingTime(iso: string): string {
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false
+  }).format(new Date(iso));
 }
 
 function escapeFallback(text: string) {

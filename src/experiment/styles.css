@@ -20,7 +20,6 @@ body { min-width: 0; }
 .experiment-full-column { min-height: 100vh; }
 .experiment-map-entry { position: fixed; right: 26px; bottom: 116px; z-index: 35; border: 0; border-radius: 999px; padding: 13px 18px; background: #0f766e; color: #fff; box-shadow: 0 16px 40px rgba(15, 118, 110, .24); font-weight: 900; }
 .answer-question-button { position: fixed; right: 26px; bottom: 30px; z-index: 60; border: 0; border-radius: 999px; padding: 15px 24px; background: #dc2626; color: #fff; box-shadow: 0 16px 40px rgba(220, 38, 38, .24); font-weight: 900; font-size: 18px; }
-.experiment-drawer { bottom: 176px; }
 .original-question { padding: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 16px; margin-bottom: 16px; }
 .original-question p { margin: 8px 0 0; line-height: 1.7; }
 .scale-list { display: grid; gap: 14px; }
@@ -38,4 +37,18 @@ body { min-width: 0; }
   .experiment-shell-page { padding: 14px; }
   .experiment-card { padding: 22px; }
   .experiment-module-grid { grid-template-columns: 1fr; }
+}
+.experiment-shell-page.compact .experiment-card { width: min(560px, 100%); padding: 28px; }
+.experiment-shell-page.compact .experiment-card h1 { font-size: 27px; }
+.experiment-conversation { min-height: 100vh; background: #fff; }
+.experiment-conversation.has-question-panel { display: grid; grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); grid-template-rows: auto 1fr; }
+.experiment-conversation.has-question-panel .experiment-banner { grid-column: 1 / -1; }
+.experiment-conversation.has-question-panel .experiment-full-column { grid-column: 2; }
+.retrieval-question-panel { position: sticky; top: 48px; align-self: start; height: calc(100vh - 48px); z-index: 10; padding: 22px 18px; border-right: 1px solid #e2e8f0; background: linear-gradient(180deg, #f8fafc, #eef6ff); overflow: auto; }
+.retrieval-question-panel span { display: inline-flex; margin-bottom: 10px; padding: 5px 9px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 12px; font-weight: 900; }
+.retrieval-question-panel strong { display: block; color: #0f172a; font-size: 18px; margin-bottom: 10px; }
+.retrieval-question-panel p { margin: 0; color: #334155; line-height: 1.75; font-weight: 700; }
+@media (max-width: 980px) {
+  .experiment-conversation.has-question-panel { display: block; }
+  .retrieval-question-panel { position: sticky; top: 42px; height: auto; max-height: 38vh; border-right: 0; border-bottom: 1px solid #e2e8f0; }
 }
