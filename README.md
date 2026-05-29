@@ -29,6 +29,8 @@ npm run experiment:start
 - 管理口令：`local-admin`
 - 本地数据目录：`data/experiment/`
 
+如果 4173 已被占用，脚本会自动改用下一个可用端口，并在终端打印实际地址。
+
 停止服务器：在终端按 `Ctrl+C`。
 
 如果要换端口或管理口令：
