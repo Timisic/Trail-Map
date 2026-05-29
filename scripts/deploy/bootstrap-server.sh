@@ -14,15 +14,16 @@ SERVICE_FILE="${SERVICE_FILE:-/etc/systemd/system/${APP_NAME}.service}"
 NGINX_SITE_NAME="${NGINX_SITE_NAME:-${DEPLOY_DOMAIN}}"
 ENABLE_TLS="${ENABLE_TLS:-0}"
 CERTBOT_EMAIL="${CERTBOT_EMAIL:-}"
-DEPLOY_ADMIN_PASSCODE="${DEPLOY_ADMIN_PASSCODE:-reading_trail_map}"
+DEPLOY_ADMIN_PASSCODE="${DEPLOY_ADMIN_PASSCODE:-}"
 
 if [[ -z "${DEPLOY_HOST:-}" ]]; then
   echo "DEPLOY_HOST is required, for example: DEPLOY_HOST=root@1.2.3.4 npm run deploy:setup" >&2
   exit 1
 fi
-if [[ "$DEPLOY_ADMIN_PASSCODE" == "reading_trail_map" ]]; then
-  echo "[deploy] Using default admin passcode: reading_trail_map"
-  echo "[deploy] You can override it with DEPLOY_ADMIN_PASSCODE='<value>' for production."
+if [[ -z "$DEPLOY_ADMIN_PASSCODE" ]]; then
+  echo "DEPLOY_ADMIN_PASSCODE is required. Set it outside the repository, for example:" >&2
+  echo "  DEPLOY_ADMIN_PASSCODE='<value>' DEPLOY_HOST=root@1.2.3.4 npm run deploy:setup" >&2
+  exit 1
 fi
 if [[ "$ENABLE_TLS" == "1" && -z "$CERTBOT_EMAIL" ]]; then
   echo "CERTBOT_EMAIL is required when ENABLE_TLS=1." >&2

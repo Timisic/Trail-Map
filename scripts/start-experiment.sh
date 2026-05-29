@@ -7,7 +7,13 @@ if [[ -n "${PORT+x}" ]]; then
   PORT_WAS_SET="1"
 fi
 PORT="${PORT:-$DEFAULT_PORT}"
-EXPERIMENT_ADMIN_PASSCODE="${EXPERIMENT_ADMIN_PASSCODE:-reading_trail_map}"
+if [[ -z "${EXPERIMENT_ADMIN_PASSCODE:-}" ]]; then
+  EXPERIMENT_ADMIN_PASSCODE="$(python3 - <<'PYGEN'
+import secrets
+print(secrets.token_urlsafe(18))
+PYGEN
+)"
+fi
 EXPERIMENT_DATA_DIR="${EXPERIMENT_DATA_DIR:-data/experiment}"
 EXPERIMENT_STATIC_DIR="${EXPERIMENT_STATIC_DIR:-dist}"
 OPEN_BROWSER="${OPEN_BROWSER:-1}"
