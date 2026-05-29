@@ -193,6 +193,7 @@ function contentType(path: string): string {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 4173);
+  const host = process.env.HOST;
   const dataDir = process.env.EXPERIMENT_DATA_DIR ?? "data/experiment";
   const staticDir = process.env.EXPERIMENT_STATIC_DIR ?? "dist";
   const adminPasscode = process.env.EXPERIMENT_ADMIN_PASSCODE;
@@ -200,7 +201,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error("EXPERIMENT_ADMIN_PASSCODE is required to start the experiment server.");
     process.exit(1);
   }
-  createExperimentServer({ dataDir, staticDir, adminPasscode }).listen(port, () => {
-    console.log(`Experiment server listening on http://localhost:${port}`);
-  });
+  const server = createExperimentServer({ dataDir, staticDir, adminPasscode });
+  const onListening = () => console.log(`Experiment server listening on http://${host ?? "localhost"}:${port}`);
+  if (host) server.listen(port, host, onListening);
+  else server.listen(port, onListening);
 }

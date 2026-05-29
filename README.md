@@ -57,6 +57,101 @@ npm run experiment:start
 
 > 注意：清空 `data/experiment` 会删除本地已收集的被试记录，仅用于测试环境。
 
+
+## 云服务器部署（trail.timisic.cc）
+
+部署形态：**Vite 静态页面 + Node 实验后端同源服务 + Nginx 反向代理**。前端页面、`/api/*`、`/admin` 都走同一个域名，所以不需要额外 CORS 配置。Node 进程在服务器上只监听 `127.0.0.1:4173`，公网只暴露 Nginx 的 80/443。
+
+默认域名已经写入脚本：`trail.timisic.cc`。首次真正部署前，需要先准备：
+
+1. 一台 Ubuntu 云服务器（建议 22.04/24.04），安全组打开 80 和 443。
+2. DNS 中给 `trail.timisic.cc` 添加 A/AAAA 记录指向服务器公网 IP。
+3. 一个足够长的管理员口令，用于保护 `/admin` 和导出接口：
+
+```bash
+openssl rand -base64 32
+```
+
+### 首次初始化服务器
+
+如果 DNS 还没生效，可以先不申请 HTTPS：
+
+```bash
+DEPLOY_HOST=root@<server-ip> \
+DEPLOY_ADMIN_PASSCODE='<上一步生成的长口令>' \
+npm run deploy:setup
+```
+
+如果 DNS 已经指到服务器，并且要同时配置 HTTPS：
+
+```bash
+DEPLOY_HOST=root@<server-ip> \
+DEPLOY_ADMIN_PASSCODE='<上一步生成的长口令>' \
+ENABLE_TLS=1 \
+CERTBOT_EMAIL='<你的邮箱>' \
+npm run deploy:setup
+```
+
+初始化会安装 Node.js、Nginx、systemd 服务，写入：
+
+- 应用目录：`/opt/tree-mvp-experiment`
+- 数据目录：`/var/lib/tree-mvp-experiment`
+- 环境文件：`/etc/tree-mvp-experiment.env`
+- systemd 服务：`tree-mvp-experiment`
+- Nginx 站点：`trail.timisic.cc`
+
+> 注意：`/etc/tree-mvp-experiment.env` 内含 `EXPERIMENT_ADMIN_PASSCODE`，权限会设置为 0600。不要把生产管理员口令写入 Git。
+
+### 一键构建并更新部署
+
+每次本地改完代码后运行：
+
+```bash
+DEPLOY_HOST=root@<server-ip> npm run deploy:update
+```
+
+该命令会在本地依次执行测试、类型检查、构建，然后把 `dist/` 和 `server-dist/` 打包上传，切换远端 release，并重启 systemd 服务。
+
+可选：临时跳过测试或类型检查（不推荐正式收数前使用）：
+
+```bash
+SKIP_TESTS=1 SKIP_TYPECHECK=1 DEPLOY_HOST=root@<server-ip> npm run deploy:update
+```
+
+### 部署后检查
+
+```bash
+DEPLOY_DOMAIN=trail.timisic.cc npm run deploy:check
+```
+
+应能访问：
+
+- 被试页：<https://trail.timisic.cc/experiment.html>
+- 管理页：<https://trail.timisic.cc/admin>
+- 健康检查：<https://trail.timisic.cc/api/health>
+
+如果还没有 HTTPS，可临时检查 HTTP：
+
+```bash
+DEPLOY_SCHEME=http DEPLOY_DOMAIN=trail.timisic.cc npm run deploy:check
+```
+
+### 回滚与数据备份
+
+回滚到上一个 release：
+
+```bash
+DEPLOY_HOST=root@<server-ip> npm run deploy:rollback
+```
+
+把服务器上的实验数据备份到本地 `backups/`：
+
+```bash
+DEPLOY_HOST=root@<server-ip> npm run deploy:backup
+```
+
+管理端导出仍然在页面内完成：访问 `/admin`，输入管理员口令后可导出分析 CSV、原始 JSON 和报酬核验 CSV。请只通过 HTTPS 访问管理页，且不要把管理员口令分享给被试。
+
 ## 实验平台流程
 
 被试侧完整流程如下：

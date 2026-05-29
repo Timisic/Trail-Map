@@ -20,6 +20,14 @@ The final participant-facing page after all required task answers and questionna
 
 The completion page should thank the participant, show their participant ID and completion time, remind them not to submit again, and state that compensation is paid after data completeness and validity are reviewed. It should not reveal condition assignment, quality flags, or final validity status.
 
+### Production Deployment
+
+The cloud-server deployment shape for the static experiment platform.
+
+Production deployment serves the Vite static pages and Node experiment backend through one public domain, currently `trail.timisic.cc`, with Nginx as the public reverse proxy and systemd keeping the Node process alive. The Node process should bind to `127.0.0.1` in production so participants and administrators access the platform only through the domain.
+
+Production deployment must keep participant data under a persistent server data directory such as `/var/lib/tree-mvp-experiment`, separate from release artifacts under `/opt/tree-mvp-experiment`. Administrator passcodes belong in a root-owned environment file, not in source control.
+
 ### Admin Access
 
 A minimal protected experimenter surface for monitoring and exporting experiment data.

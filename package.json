@@ -13,7 +13,12 @@
     "test": "vitest run",
     "build:server": "tsc -p tsconfig.server.json",
     "serve:experiment": "npm run build && node server-dist/experiment/server/http.js",
-    "experiment:start": "bash scripts/start-experiment.sh"
+    "experiment:start": "bash scripts/start-experiment.sh",
+    "deploy:setup": "bash scripts/deploy/bootstrap-server.sh",
+    "deploy:update": "bash scripts/deploy/deploy.sh",
+    "deploy:check": "bash scripts/deploy/check-remote.sh",
+    "deploy:rollback": "bash scripts/deploy/rollback.sh",
+    "deploy:backup": "bash scripts/deploy/backup-data.sh"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^5.0.0",

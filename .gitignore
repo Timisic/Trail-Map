@@ -28,3 +28,5 @@ tmp/
 .vscode/
 .idea/
 
+# Deployment backups
+backups/

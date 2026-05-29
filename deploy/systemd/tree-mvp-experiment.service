@@ -1,0 +1,22 @@
+[Unit]
+Description=Tree MVP static experiment platform
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tree-mvp
+Group=tree-mvp
+WorkingDirectory=/opt/tree-mvp-experiment/current
+EnvironmentFile=/etc/tree-mvp-experiment.env
+ExecStart=/usr/bin/env node /opt/tree-mvp-experiment/current/server-dist/experiment/server/http.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/tree-mvp-experiment
+
+[Install]
+WantedBy=multi-user.target
