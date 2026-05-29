@@ -23,7 +23,7 @@ npm run experiment:start
 
 - 被试页面：<http://localhost:4173/experiment.html>
 - 管理页面：<http://localhost:4173/admin>
-- 管理口令：`local-admin`
+- 管理口令：`reading_trail_map`
 - 本地数据目录：`data/experiment/`
 
 如果 4173 或附近端口已被同一个实验平台后端占用，脚本会通过 `/api/health` / 管理 API 指纹确认后直接复用，不再重复启动；如果只是静态预览或其他服务占用，脚本会自动改用下一个可用端口，并在终端打印实际地址。
@@ -33,7 +33,7 @@ npm run experiment:start
 如果要换端口或管理口令：
 
 ```bash
-PORT=4276 EXPERIMENT_ADMIN_PASSCODE=secret npm run experiment:start
+PORT=4276 EXPERIMENT_ADMIN_PASSCODE=reading_trail_map npm run experiment:start
 ```
 
 如果不想自动打开浏览器：
@@ -66,11 +66,7 @@ npm run experiment:start
 
 1. 一台 Ubuntu 云服务器（建议 22.04/24.04），安全组打开 80 和 443。
 2. DNS 中给 `trail.timisic.cc` 添加 A/AAAA 记录指向服务器公网 IP。
-3. 一个足够长的管理员口令，用于保护 `/admin` 和导出接口：
-
-```bash
-openssl rand -base64 32
-```
+3. 管理员口令当前固定为：`reading_trail_map`，用于保护 `/admin` 和导出接口。
 
 ### 首次初始化服务器
 
@@ -78,7 +74,6 @@ openssl rand -base64 32
 
 ```bash
 DEPLOY_HOST=root@<server-ip> \
-DEPLOY_ADMIN_PASSCODE='<上一步生成的长口令>' \
 npm run deploy:setup
 ```
 
@@ -86,7 +81,6 @@ npm run deploy:setup
 
 ```bash
 DEPLOY_HOST=root@<server-ip> \
-DEPLOY_ADMIN_PASSCODE='<上一步生成的长口令>' \
 ENABLE_TLS=1 \
 CERTBOT_EMAIL='<你的邮箱>' \
 npm run deploy:setup
@@ -100,7 +94,7 @@ npm run deploy:setup
 - systemd 服务：`tree-mvp-experiment`
 - Nginx 站点：`trail.timisic.cc`
 
-> 注意：`/etc/tree-mvp-experiment.env` 内含 `EXPERIMENT_ADMIN_PASSCODE`，权限会设置为 0600。不要把生产管理员口令写入 Git。
+> 注意：`/etc/tree-mvp-experiment.env` 内含 `EXPERIMENT_ADMIN_PASSCODE=reading_trail_map`，权限会设置为 0600。若之后要改口令，可重新运行 `DEPLOY_ADMIN_PASSCODE=新口令 npm run deploy:setup` 或直接编辑服务器上的环境文件后重启服务。
 
 ### 一键构建并更新部署
 
