@@ -25,6 +25,10 @@ describe("experiment HTTP service", () => {
     if (!address || typeof address === "string") throw new Error("missing address");
     const base = `http://127.0.0.1:${address.port}`;
     try {
+      const health = await fetch(`${base}/api/health`);
+      expect(health.status).toBe(200);
+      expect(await health.json()).toMatchObject({ service: "tree-mvp-experiment", ok: true });
+
       const registration = await fetch(`${base}/api/participants`, {
         method: "POST",
         headers: { "content-type": "application/json" },

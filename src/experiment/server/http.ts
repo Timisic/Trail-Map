@@ -42,6 +42,10 @@ async function handleApi(
   adminPasscode: string,
   now: () => string
 ): Promise<void> {
+  if (request.method === "GET" && url.pathname === "/api/health") {
+    return sendJson(response, 200, { service: "tree-mvp-experiment", ok: true });
+  }
+
   if (request.method === "POST" && url.pathname === "/api/participants") {
     const body = await readJson(request);
     const validation = validateParticipantProfile((body.profile && typeof body.profile === "object" ? body.profile : body) as Record<string, unknown>);
