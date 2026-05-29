@@ -54,6 +54,15 @@ async function handleApi(
     return sendJson(response, 201, { participant: publicParticipant(record), participantToken: record.participantToken });
   }
 
+  if (request.method === "POST" && url.pathname === "/api/participants/resume") {
+    const body = await readJson(request) as { participantId?: unknown };
+    const participantId = normalizeParticipantId(body.participantId);
+    if (!participantId) return sendJson(response, 400, { error: "invalid_participant_id" });
+    const record = await repo.getParticipant(participantId);
+    if (!record) return sendJson(response, 404, { error: "not_found" });
+    return sendJson(response, 200, { participant: publicParticipant(record), participantToken: record.participantToken });
+  }
+
   const participantMatch = url.pathname.match(/^\/api\/participants\/([^/]+)$/);
   if (participantMatch && request.method === "GET") {
     const record = await repo.getParticipant(participantMatch[1]);
@@ -106,6 +115,12 @@ async function handleApi(
 
 function publicParticipant(record: ParticipantRecord): ParticipantRecord {
   return record;
+}
+
+function normalizeParticipantId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toUpperCase();
+  return /^P\d{3}$/.test(normalized) ? normalized : undefined;
 }
 
 function authorizeParticipant(request: IncomingMessage, record: ParticipantRecord): boolean {

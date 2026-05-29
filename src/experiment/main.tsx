@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { jumpToMockQuestion, questionDomId } from "../mockDeepseek/jumpController.js";
 import type { MockTurn } from "../mockDeepseek/types.js";
-import { fetchAdminParticipants, loadSession, registerParticipant, resumeParticipant, saveProgress, saveSession, updateValidity } from "./api.js";
+import { clearSession, fetchAdminParticipants, loadSession, registerParticipant, resumeParticipant, resumeParticipantById, saveProgress, saveSession, updateValidity } from "./api.js";
 import { FAMILIARIZATION_MS, FAMILIARIZATION_PROMPT, INQUIRY_MODES, READING_STRUCTURE_DIMENSIONS, RETROSPECTIVE_SCALE_ITEMS, SCALE_CHOICES, SUS_SCALE_ITEMS, TASK_QUESTIONS } from "./config.js";
 import { experimentConversation, type ExperimentQuestionNode } from "./conversation.js";
 import { clickMapDimension, clickMapNode, completeFamiliarization, markInterrupted, openMap, saveAnswer, saveRetrospectiveScores, saveSusScores, startAnswer, startFamiliarization, startRetrieval } from "./flow.js";
@@ -27,14 +27,8 @@ function ParticipantApp() {
       return;
     }
     resumeParticipant(session.participantId, session.token)
-      .then((participant) => {
-        const restored = participant.progress.stage === "retrieval"
-          ? { ...participant, progress: markInterrupted(participant.progress) }
-          : participant;
-        setRecord(restored);
-        if (restored !== participant) void persist(restored, restored.progress, setRecord, setError);
-      })
-      .catch(() => undefined)
+      .then((participant) => restoreParticipant(participant, setRecord, setError))
+      .catch(() => clearSession())
       .finally(() => setLoading(false));
   }, []);
 
@@ -49,8 +43,25 @@ function ParticipantApp() {
     }
   }
 
+  async function onResumeById(participantId: string) {
+    setError("");
+    try {
+      const response = await resumeParticipantById(participantId);
+      saveSession(response.participant.participantId, response.participantToken);
+      restoreParticipant({ ...response.participant, participantToken: response.participantToken }, setRecord, setError);
+    } catch {
+      setError("未找到该实验编号，请检查编号是否完整，例如 P248。");
+    }
+  }
+
+  function startNewParticipant() {
+    clearSession();
+    setRecord(undefined);
+    setError("");
+  }
+
   if (loading) return <ShellCard title="加载中">正在恢复实验进度……</ShellCard>;
-  if (!record) return <RegistrationPage onRegister={onRegister} error={error} />;
+  if (!record) return <RegistrationPage onRegister={onRegister} onResumeById={onResumeById} error={error} />;
 
   const progress = record.progress;
   const persistProgress = (next: ExperimentProgress) => persist(record, next, setRecord, setError);
@@ -67,7 +78,15 @@ function ParticipantApp() {
   if (progress.stage === "answer") return <AnswerPage record={record} onProgress={persistProgress} />;
   if (progress.stage === "retrospective-scale") return <ScalePage title="回溯体验量表" items={RETROSPECTIVE_SCALE_ITEMS} onSubmit={(scores) => persistProgress(saveRetrospectiveScores(progress, scores, record.condition))} />;
   if (progress.stage === "sus-scale") return <ScalePage title="系统可用性量表（SUS）" items={SUS_SCALE_ITEMS} onSubmit={(scores) => persistProgress(saveSusScores(progress, scores))} />;
-  return <CompletionPage record={record} />;
+  return <CompletionPage record={record} onNewParticipant={startNewParticipant} />;
+}
+
+function restoreParticipant(record: ParticipantRecord, setRecord: (record: ParticipantRecord) => void, setError: (error: string) => void): void {
+  const restored = record.progress.stage === "retrieval"
+    ? { ...record, progress: markInterrupted(record.progress) }
+    : record;
+  setRecord(restored);
+  if (restored !== record) void persist(restored, restored.progress, setRecord, setError);
 }
 
 async function persist(record: ParticipantRecord, progress: ExperimentProgress, setRecord: (record: ParticipantRecord) => void, setError: (error: string) => void) {
@@ -81,8 +100,9 @@ async function persist(record: ParticipantRecord, progress: ExperimentProgress, 
   }
 }
 
-function RegistrationPage({ onRegister, error }: { onRegister: (profile: ParticipantProfile) => void; error: string }) {
+function RegistrationPage({ onRegister, onResumeById, error }: { onRegister: (profile: ParticipantProfile) => void; onResumeById: (participantId: string) => void; error: string }) {
   const [form, setForm] = useState({ nickname: "", gender: "男", age: "", major: "" });
+  const [resumeId, setResumeId] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   return (
     <ShellCard title="欢迎参加本次实验" compact>
@@ -101,6 +121,14 @@ function RegistrationPage({ onRegister, error }: { onRegister: (profile: Partici
         {error && <p className="form-error">{error}</p>}
         <button className="experiment-primary">开始实验</button>
       </form>
+      <section className="resume-panel" aria-label="继续已有实验">
+        <h2>已有实验编号？</h2>
+        <p>如果之前不小心关闭页面，可输入实验编号继续；新被试请直接填写上方信息。</p>
+        <div className="resume-row">
+          <input aria-label="实验编号" placeholder="例如 P248" value={resumeId} onChange={(event) => setResumeId(event.target.value.toUpperCase())} />
+          <button type="button" className="experiment-secondary" onClick={() => onResumeById(resumeId)}>继续实验</button>
+        </div>
+      </section>
     </ShellCard>
   );
 }
@@ -195,7 +223,7 @@ function ScalePage({ title, items, onSubmit }: { title: string; items: Array<{ i
   );
 }
 
-function CompletionPage({ record }: { record: ParticipantRecord }) {
+function CompletionPage({ record, onNewParticipant }: { record: ParticipantRecord; onNewParticipant: () => void }) {
   return (
     <ShellCard title="实验完成">
       <p>您已完成本次实验，感谢参与！</p>
@@ -203,6 +231,7 @@ function CompletionPage({ record }: { record: ParticipantRecord }) {
       <p>请保留您的实验编号：<strong>{record.participantId}</strong></p>
       <p>完成时间（北京时间）：{formatBeijingTime(record.completedAt ?? new Date().toISOString())}</p>
       <p>请勿重复提交。</p>
+      <button className="experiment-secondary" onClick={onNewParticipant}>新的被试开始实验</button>
     </ShellCard>
   );
 }

@@ -10,8 +10,14 @@ body { min-width: 0; }
 .experiment-form span, .form-error { color: #dc2626; font-size: 13px; }
 .form-hint { color: #64748b; font-size: 13px; margin: 8px 0; }
 .experiment-primary:disabled { cursor: not-allowed; opacity: 0.45; }
-.experiment-primary, .admin-controls button, .admin-table button { border: 0; border-radius: 999px; padding: 11px 18px; background: #2563eb; color: #fff; font-weight: 800; }
+.experiment-primary, .experiment-secondary, .admin-controls button, .admin-table button { border: 0; border-radius: 999px; padding: 11px 18px; background: #2563eb; color: #fff; font-weight: 800; }
 .experiment-primary:disabled { opacity: .45; cursor: not-allowed; }
+.experiment-secondary { background: #475569; }
+.resume-panel { margin-top: 22px; padding-top: 18px; border-top: 1px solid #e2e8f0; }
+.resume-panel h2 { margin: 0 0 8px; font-size: 18px; }
+.resume-panel p { margin: 0 0 12px; color: #64748b; line-height: 1.6; }
+.resume-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.resume-row input { flex: 1 1 180px; min-width: 0; border: 1px solid #cbd5e1; border-radius: 12px; padding: 10px 12px; background: #fff; color: #0f172a; text-transform: uppercase; }
 .plugin-intro-card { display: grid; gap: 14px; justify-items: center; padding: 18px; border: 1px dashed #93c5fd; border-radius: 18px; background: #eff6ff; margin-bottom: 18px; }
 .plugin-screenshot { width: 280px; height: 180px; display: grid; place-items: center; gap: 10px; border-radius: 18px; background: #fff; box-shadow: inset 0 0 0 1px #dbeafe; }
 .plugin-screenshot img { width: 64px; height: 82px; object-fit: contain; }

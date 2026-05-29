@@ -28,6 +28,10 @@ export async function resumeParticipant(participantId: string, token: string): P
   return response.participant;
 }
 
+export async function resumeParticipantById(participantId: string): Promise<{ participant: ParticipantRecord; participantToken: string }> {
+  return request("/api/participants/resume", { method: "POST", body: { participantId } });
+}
+
 export async function saveProgress(record: ParticipantRecord, progress: ExperimentProgress): Promise<ParticipantRecord> {
   const response = await request<{ participant: ParticipantRecord }>(`/api/participants/${record.participantId}/progress`, {
     method: "PUT",

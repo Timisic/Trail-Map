@@ -48,6 +48,31 @@ describe("experiment HTTP service", () => {
       const resume = await fetch(`${base}/api/participants/${body.participant.participantId}`, { headers: { "x-participant-token": body.participantToken } });
       expect(resume.status).toBe(200);
 
+      const tokenlessResume = await fetch(`${base}/api/participants/resume`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ participantId: body.participant.participantId.toLowerCase() })
+      });
+      expect(tokenlessResume.status).toBe(200);
+      expect(await tokenlessResume.json()).toMatchObject({
+        participant: { participantId: body.participant.participantId },
+        participantToken: body.participantToken
+      });
+
+      const missingResume = await fetch(`${base}/api/participants/resume`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ participantId: "P999" })
+      });
+      expect(missingResume.status).toBe(404);
+
+      const invalidResume = await fetch(`${base}/api/participants/resume`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ participantId: "01" })
+      });
+      expect(invalidResume.status).toBe(400);
+
       const csv = await fetch(`${base}/api/admin/export/analysis.csv`, { headers: { "x-admin-passcode": "secret" } });
       expect(csv.headers.get("content-type")).toContain("text/csv");
       expect(await csv.text()).toContain("participantId,condition");
