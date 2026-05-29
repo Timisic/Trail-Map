@@ -1,11 +1,8 @@
 # Tree MVP
 
-Tree MVP 是一个面向研究生和科研初学者的 AI 文献阅读脉络图 Chrome 插件与实验平台原型。
+Tree MVP 当前工作树的主线是 **AI 阅读对话实验平台**：通过本地静态页面 + 轻量 Node 后端，在 mock DeepSeek 对话界面上跑被试实验，随机分配有/无插件条件，记录答题内容、检索反应时、问卷和插件使用日志。
 
-当前工作树包含两条相关能力：
-
-1. **Chrome 插件 MVP**：在 DeepSeek 文献阅读对话中生成 Reading Trail Map，并支持节点回跳。
-2. **AI 阅读对话实验平台**：在 mock DeepSeek 对话界面上跑被试实验，随机分配有/无插件条件，记录答题内容、检索反应时、问卷和插件使用日志。
+注意：当前实验不依赖真实 Chrome 插件。仓库中仍保留早期 Chrome 插件 MVP 代码和文档，用于历史参考或后续扩展，但它不是本轮被试实验的运行前提。
 
 ## 快速启动实验平台
 
@@ -115,11 +112,18 @@ npm run typecheck
 npm run build
 ```
 
-构建产物输出到 `dist/`；实验服务端构建输出到 `server-dist/`。
+页面入口壳统一放在 `pages/`：
+
+- `pages/experiment.html`：被试实验入口
+- `pages/mock-deepseek.html`：mock DeepSeek 独立演示入口
+- `pages/options.html`：历史 Chrome 插件配置页入口
+- `pages/demo.html` / `pages/index.html`：早期演示入口
+
+构建产物输出到 `dist/`；Vite 会把页面入口构建到 `dist/pages/`。实验服务端会继续兼容 `/experiment.html`，所以快速启动脚本打印的被试地址不变。实验服务端构建输出到 `server-dist/`。
 
 Chrome 开发者模式加载未打包扩展时选择 `dist/` 目录。
 
-## Chrome 插件 MVP 范围
+## 历史 Chrome 插件 MVP 范围
 
 - 平台：仅支持 DeepSeek。
 - 入口：DeepSeek 页面内默认猫宠物入口，打开轻量半透明浮窗。
@@ -135,7 +139,7 @@ DeepSeek API 配置读取 `.env`；`.env` 不进入版本库。API 请求只应�
 1. 打开 DeepSeek 当前会话页。
 2. 点击页面右下角猫入口，创建或绑定文献会话。
 3. 点击“导入当前页”；长对话需要完整历史时，显式触发深度捕获并等待进度完成。
-4. 打开 `chrome-extension://<extension-id>/options.html` 查看横向导图。
+4. 打开 `chrome-extension://<extension-id>/pages/options.html` 查看横向导图。
 5. 点击任意问题节点，确认 Chrome 切回 DeepSeek，滚动到对应用户原始提问并出现黄色高亮；若页面空间允许，应同时看到紧随其后的 AI 回答上下文。
 
 重点回归行为：
@@ -157,4 +161,4 @@ DeepSeek API 配置读取 `.env`；`.env` 不进入版本库。API 请求只应�
 
 ## 仓库状态
 
-当前仓库已包含 Chrome 扩展 MVP、实验平台、Vitest 回归测试、DeepSeek API 问题分类/精简链路和手动 QA 文档。
+当前仓库已包含静态页面实验平台、轻量 Node 实验后端、Vitest 回归测试，以及早期 Chrome 扩展 MVP / DeepSeek API 问题分类链路等历史能力。当前实验主线优先看 `pages/`、`src/experiment/`、`src/mockDeepseek/`、`server-dist/` 与 `scripts/start-experiment.sh`。

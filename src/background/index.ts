@@ -47,7 +47,7 @@ chrome.runtime.onMessage.addListener((message: GenerateMapMessage | OpenOptionsM
 });
 
 async function openOrReuseOptions(sessionId?: string): Promise<void> {
-  const baseUrl = chrome.runtime.getURL("options.html");
+  const baseUrl = chrome.runtime.getURL("pages/options.html");
   const url = optionsUrl(baseUrl, sessionId);
   const existing = findExistingOptionsTab(await chrome.tabs.query({}), baseUrl);
   if (existing?.id) {

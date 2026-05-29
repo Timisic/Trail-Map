@@ -2,17 +2,17 @@ import { describe, expect, it } from "vitest";
 import { findExistingOptionsTab, optionsUrl, sameDeepSeekConversationTab } from "./tabRouting";
 
 describe("options tab routing", () => {
-  const baseUrl = "chrome-extension://tree/options.html";
+  const baseUrl = "chrome-extension://tree/pages/options.html";
 
   it("builds a session-specific options URL", () => {
-    expect(optionsUrl(baseUrl, "session:one")).toBe("chrome-extension://tree/options.html?sessionId=session%3Aone");
+    expect(optionsUrl(baseUrl, "session:one")).toBe("chrome-extension://tree/pages/options.html?sessionId=session%3Aone");
   });
 
   it("finds an existing options tab regardless of selected session query", () => {
     const tab = findExistingOptionsTab(
       [
         { id: 1, url: "https://chat.deepseek.com/a/chat/s/abc" },
-        { id: 2, url: "chrome-extension://tree/options.html?sessionId=old" }
+        { id: 2, url: "chrome-extension://tree/pages/options.html?sessionId=old" }
       ],
       baseUrl
     );

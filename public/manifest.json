@@ -19,7 +19,7 @@
   ],
   "host_permissions": ["https://chat.deepseek.com/*", "https://*.deepseek.com/*", "https://api.deepseek.com/*"],
   "permissions": ["storage", "tabs"],
-  "options_page": "options.html",
+  "options_page": "pages/options.html",
   "web_accessible_resources": [
     {
       "resources": ["assets/cat.jpg"],

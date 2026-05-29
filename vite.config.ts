@@ -11,11 +11,11 @@ export default defineConfig(() => {
       sourcemap: true,
       rollupOptions: {
         input: {
-          index: resolve(__dirname, "index.html"),
-          demo: resolve(__dirname, "demo.html"),
-          options: resolve(__dirname, "options.html"),
-          mockDeepseek: resolve(__dirname, "mock-deepseek.html"),
-          experiment: resolve(__dirname, "experiment.html"),
+          index: resolve(__dirname, "pages/index.html"),
+          demo: resolve(__dirname, "pages/demo.html"),
+          options: resolve(__dirname, "pages/options.html"),
+          mockDeepseek: resolve(__dirname, "pages/mock-deepseek.html"),
+          experiment: resolve(__dirname, "pages/experiment.html"),
           background: resolve(__dirname, "src/background/index.ts")
         },
         output: {

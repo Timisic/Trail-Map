@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "DeepSeek literature reading trail map Chrome extension MVP.",
+  "description": "Static AI reading conversation experiment platform with Reading Trail Map mock UI.",
   "scripts": {
     "dev": "vite",
     "build": "npm run build:app && npm run build:content && npm run build:server",

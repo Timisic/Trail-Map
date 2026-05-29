@@ -134,12 +134,39 @@ function sendText(response: ServerResponse, status: number, body: string, conten
 
 async function serveStatic(response: ServerResponse, staticDir: string, pathname: string): Promise<void> {
   const safePath = normalize(decodeURIComponent(pathname)).replace(/^(\.\.(\/|\\|$))+/, "");
-  const filePath = join(staticDir, safePath === "/" ? "experiment.html" : safePath);
-  const fallback = join(staticDir, "experiment.html");
-  const resolved = await existingFile(filePath) ?? await existingFile(fallback);
+  const resolved = await firstExistingFile(staticFileCandidates(staticDir, safePath));
   if (!resolved) return sendText(response, 404, "Not found", "text/plain; charset=utf-8");
   response.writeHead(200, { "content-type": contentType(resolved) });
   createReadStream(resolved).pipe(response);
+}
+
+function staticFileCandidates(staticDir: string, safePath: string): string[] {
+  const requestPath = safePath === "/" ? "pages/experiment.html" : safePath;
+  const relativePath = requestPath.replace(/^[/\\]+/, "");
+  const candidates = [join(staticDir, relativePath)];
+  const alias = legacyPageAlias(relativePath);
+  if (alias) candidates.push(join(staticDir, alias));
+  candidates.push(join(staticDir, "pages/experiment.html"));
+  return [...new Set(candidates)];
+}
+
+function legacyPageAlias(relativePath: string): string | undefined {
+  const aliases: Record<string, string> = {
+    "demo.html": "pages/demo.html",
+    "experiment.html": "pages/experiment.html",
+    "index.html": "pages/index.html",
+    "mock-deepseek.html": "pages/mock-deepseek.html",
+    "options.html": "pages/options.html"
+  };
+  return aliases[relativePath];
+}
+
+async function firstExistingFile(paths: string[]): Promise<string | undefined> {
+  for (const path of paths) {
+    const existing = await existingFile(path);
+    if (existing) return existing;
+  }
+  return undefined;
 }
 
 async function existingFile(path: string): Promise<string | undefined> {

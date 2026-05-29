@@ -32,7 +32,13 @@ A lightweight multi-participant web platform for running the mock reading-trail-
 
 The platform should support browser-based participant access, shared odd/even block randomization, centralized progress/data storage, resume behavior, and CSV/JSON export, but should avoid heavyweight account systems, databases, or infrastructure meant for large-scale deployment.
 
-The minimal technical shape is the existing Vite/React mock frontend plus a lightweight Node service and JSON-file storage. The service should avoid concurrent JSON write corruption by serializing writes or storing one file per participant.
+The current experiment is a static web-page experiment, not a real Chrome extension experiment. The plugin condition is simulated inside the mock DeepSeek page by showing the map entry and map UI. The minimal technical shape is the existing Vite/React static pages plus a lightweight Node service and JSON-file storage. The service should avoid concurrent JSON write corruption by serializing writes or storing one file per participant.
+
+### Static Page Entrypoint
+
+A Vite HTML shell used to mount one browser-facing slice of the static experiment platform.
+
+Static page entrypoints live under `pages/` rather than the repository root. The experiment server may provide legacy aliases such as `/experiment.html` for participant convenience, but source files should remain grouped so the experiment architecture is visible at a glance.
 
 ### Participant Profile
 
@@ -275,7 +281,7 @@ It is a low-pressure entry point and status indicator. It should feel friendly a
 - The Reading Trail Map should offer raw-question and refined-question display modes, but both modes jump to the same user original question.
 - The preferred verification experience is web-first: users should return to the original DeepSeek provider page source when possible. Local evidence supports preview, indexing, and recovery, but should not replace web-page verification as the ideal experience.
 - Question-node jump targets the original user question. The viewport should ideally include the following AI answer context, but user-question visibility/highlight has priority.
-- MVP is Chrome extension-based.
+- The current mock experiment is static-page-based and does not require the real Chrome extension. The Chrome extension path is retained as a historical/parallel prototype, not the execution path for the current participant study.
 - MVP does not fetch PDF files uploaded inside DeepSeek.
 - MVP is local-first.
 - DeepSeek API usage is limited to question-level dual classification and question refinement: input should be the user original question plus the literature/session title only; output should be one reading structure dimension, one inquiry mode, and a concise refined question label. It must not generate the map, extract answer key points, merge nodes, process full AI answers, or receive whole conversations.

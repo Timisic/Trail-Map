@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
@@ -55,4 +55,25 @@ describe("experiment HTTP service", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+  it("serves organized page entries through legacy experiment URLs", async () => {
+    const dataDir = await tempDir();
+    const staticDir = await tempDir();
+    await mkdir(join(staticDir, "pages"), { recursive: true });
+    await writeFile(join(staticDir, "pages", "experiment.html"), "<!doctype html><title>AI 阅读对话实验平台</title>");
+    const server = createExperimentServer({ dataDir, staticDir, adminPasscode: "secret" });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing address");
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      for (const path of ["/", "/experiment.html", "/admin"]) {
+        const response = await fetch(`${base}${path}`);
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain("AI 阅读对话实验平台");
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
 });
